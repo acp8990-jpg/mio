@@ -1,9 +1,11 @@
+import { tplInfo, fillVars, tplSelect, tplVarFields, tplKey } from './templates.js';
 // Constructor visual de flujos: lienzo con nodos arrastrables, conexiones entre salidas y entradas,
 // zoom y desplazamiento, panel de edición del paso seleccionado y guardado automático.
 
 const TYPES = {
   message: { name: 'Mensaje', ico: '💬', color: 'var(--n-message)', data: () => ({ text: '', buttons: [] }) },
   ai: { name: 'Respuesta IA', ico: '✨', color: 'var(--n-ai)', data: () => ({ instructions: '', conversation: true, maxTurns: 10, fallbackText: '' }) },
+  template: { name: 'Plantilla WhatsApp', ico: '📋', color: 'var(--n-tpl)', data: () => ({ template: null }) },
   input: { name: 'Pregunta', ico: '❓', color: 'var(--n-input)', data: () => ({ text: '¿Me dejas tu email?', field: 'email', validate: 'email', retryText: '' }) },
   delay: { name: 'Esperar', ico: '⏱', color: 'var(--n-delay)', data: () => ({ amount: 5, unit: 'm' }) },
   condition: { name: 'Condición', ico: '🔀', color: 'var(--n-condition)', data: () => ({ kind: 'tag', op: 'has', tag: '' }) },
@@ -21,7 +23,7 @@ const OPS = { eq: 'es igual a', neq: 'no es igual a', contains: 'contiene', set:
 const NODE_W = 260;
 
 export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSimulator, onExit }) {
-  let flow = null, stats = {}, triggers = [], flows = [], fields = [];
+  let flow = null, stats = {}, triggers = [], flows = [], fields = [], templates = [];
   let sel = null; // { kind: 'node'|'edge', id | index }
   const view = { x: 0, y: 0, z: 1 };
   let saveTimer = null, dirty = false;
@@ -52,7 +54,7 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
   // ---------- Carga y guardado ----------
   (async () => {
     try {
-      [flow, triggers, flows, fields] = await Promise.all([api('GET', '/flows/' + flowId), api('GET', '/triggers'), api('GET', '/flows'), api('GET', '/fields')]);
+      [flow, triggers, flows, fields, templates] = await Promise.all([api('GET', '/flows/' + flowId), api('GET', '/triggers'), api('GET', '/flows'), api('GET', '/fields'), api('GET', '/templates').catch(() => [])]);
     } catch (e) { toast(e.message, true); onExit(); return; }
     stats = flow.stats || {};
     triggers = triggers.filter((t) => t.flowId === flow.id);
@@ -99,6 +101,15 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
           <div class="txt ${d.text ? '' : 'empty'}">${d.text ? preview(d.text) : 'Escribe el mensaje…'}</div>
           ${(d.buttons || []).map((b, i) => `<div class="nbtn">${b.url ? '↗ ' : ''}${esc(b.title || 'Botón')}${!b.url && st.clicks?.['b' + i] ? `<span class="cnt">${st.clicks['b' + i]} clics</span>` : ''}${b.url ? '' : port(n.id, 'b' + i)}</div>`).join('')}</div>
           <div class="port-row">Después${port(n.id, 'out')}</div>`;
+      case 'template': {
+        const t = d.template;
+        if (!t) return '<div class="node-body"><div class="txt empty">Elige una plantilla aprobada</div></div><div class="port-row">Después' + port(n.id, 'out') + '</div>';
+        const i = tplInfo(t.components);
+        return `<div class="node-body"><div class="line small"><b>${esc(t.name)}</b> · solo WhatsApp</div>
+          <div class="txt">${preview(fillVars(i.body, t.vars || []))}</div>
+          ${i.buttons.map((b) => `<div class="nbtn">${b.type === 'URL' ? '↗ ' : ''}${esc(b.text)}${b.type === 'QUICK_REPLY' && st.clicks?.['b' + b.index] ? `<span class="cnt">${st.clicks['b' + b.index]} clics</span>` : ''}${b.type === 'QUICK_REPLY' ? port(n.id, 'b' + b.index) : ''}</div>`).join('')}</div>
+          <div class="port-row">Después${port(n.id, 'out')}</div>`;
+      }
       case 'ai':
         return `<div class="node-body"><div class="txt ${d.instructions ? '' : 'empty'}">${d.instructions ? esc(d.instructions) : 'Responde con la información de tu negocio'}</div>
           <div class="line small">${d.conversation ? `Sigue conversando (hasta ${esc(d.maxTurns || 10)} mensajes)` : 'Responde una vez'}</div></div>
@@ -209,7 +220,20 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
     flow.nodes.push(n);
     if (from) connect(from.node, from.port, n.id);
     select({ kind: 'node', id: n.id });
+    reveal(n);
     save();
+  }
+  // Si el paso nuevo queda fuera de la vista (o bajo el panel lateral), desplaza el lienzo hasta él
+  function reveal(n) {
+    const r = wrap.getBoundingClientRect();
+    const visibleW = r.width; // el panel lateral ya ocupa su propia columna
+    const sx = view.x + n.x * view.z, sy = view.y + n.y * view.z;
+    const w = NODE_W * view.z;
+    if (sx + w > visibleW - 30) view.x -= sx + w - visibleW + 60;
+    if (sx < 20) view.x += 20 - sx;
+    if (sy > r.height - 120) view.y -= sy - r.height + 200;
+    if (sy < 20) view.y += 20 - sy;
+    applyView(); drawEdges();
   }
   function connect(fromId, p, toId) {
     if (fromId === toId || node(toId)?.type === 'start') return;
@@ -279,6 +303,10 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
           ${(d.buttons || []).length < 3 ? '<button class="btn sm" data-a="addBtn">＋ Botón</button>' : ''}
           <label class="row small" style="margin-top:14px"><input type="checkbox" data-k="typing" ${d.typing ? 'checked' : ''}> Pausa breve antes del siguiente mensaje (parece más humano)</label>
           <p class="small muted">Instagram/Messenger: máx. 640 caracteres con botones y 20 por botón. En comentarios, este primer mensaje va como respuesta privada.</p>`;
+      } else if (n.type === 'template') {
+        html += `<div class="field"><label>Plantilla</label>${tplSelect(templates, d.template)}</div>
+          ${d.template ? `<div id="tplFields">${tplVarFields(d.template.components, d.template)}</div>` : ''}${vars()}
+          <p class="small muted">Se envía aunque la persona lleve más de 24 h sin escribirte (ideal tras una espera larga). En Instagram y Messenger este paso se salta. Une los botones de respuesta rápida con el paso siguiente como en un mensaje.</p>`;
       } else if (n.type === 'ai') {
         html += `<div class="field"><label>Indicaciones para este paso (opcional)</label><textarea class="input" data-k="instructions" rows="4" placeholder="ej. Ayúdale a elegir talla y, si le interesa, pídele el email">${esc(d.instructions || '')}</textarea>
             <div class="hint">La información de tu negocio, el tono y la clave se configuran en Canales y ajustes → Respuestas con IA.</div></div>
@@ -343,6 +371,14 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
       } else b[el.dataset.bk] = val;
     } else if (el.dataset.act) n.data.actions[Number(el.dataset.act)][el.dataset.ak] = val;
     else if (el.dataset.path) n.data.paths[Number(el.dataset.path)].weight = val;
+    else if (el.matches('[data-tsel]')) {
+      const t = templates.find((x) => tplKey(x) === val);
+      n.data.template = t ? { channelId: t.channelId, name: t.name, language: t.language, components: t.components, vars: [], headerVar: '', headerMedia: '' } : null;
+      flow.edges = flow.edges.filter((e) => !(e.from === n.id && e.port?.startsWith('b')));
+      inspector();
+    } else if (el.dataset.tv !== undefined) (n.data.template.vars ||= [])[Number(el.dataset.tv)] = val;
+    else if (el.dataset.th !== undefined) n.data.template.headerVar = val;
+    else if (el.dataset.tm !== undefined) n.data.template.headerMedia = val;
     else return;
     if (el.dataset.rerender !== undefined || el.dataset.ak === 'type') inspector();
     render(); save();
@@ -350,10 +386,12 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
   // Un botón que pasa a ser enlace deja de tener salida
   function shiftPortsKeep(id, i) { flow.edges = flow.edges.filter((e) => !(e.from === id && e.port === 'b' + i)); }
 
+  let lastField = null;
+  ins.addEventListener('focusin', (e) => { if (e.target.matches('textarea, input:not([type]), input[type=text]')) lastField = e.target; });
   ins.addEventListener('click', async (e) => {
     const v = e.target.closest('[data-var]');
     if (v) {
-      const ta = ins.querySelector('textarea[data-k]');
+      const ta = (lastField?.isConnected && lastField) || ins.querySelector('textarea[data-k]');
       if (ta) {
         const s = ta.selectionStart ?? ta.value.length;
         ta.value = ta.value.slice(0, s) + `{{${v.dataset.var}}}` + ta.value.slice(ta.selectionEnd ?? s);
@@ -469,7 +507,7 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
     const add = e.target.closest('[data-add]');
     if (add) {
       const from = sel?.kind === 'node' && node(sel.id);
-      const free = from && from.type !== 'goto' && !edgeFrom(from.id, 'out') && ['start', 'message', 'input', 'delay', 'action', 'ai'].includes(from.type);
+      const free = from && from.type !== 'goto' && !edgeFrom(from.id, 'out') && ['start', 'message', 'input', 'delay', 'action', 'ai', 'template'].includes(from.type);
       addNode(add.dataset.add, free ? { x: from.x + 340, y: from.y } : null, free ? { node: from.id, port: 'out' } : null);
       return;
     }

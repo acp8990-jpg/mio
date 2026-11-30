@@ -7,18 +7,24 @@ const FB = `https://graph.facebook.com/${V}`;
 const IG = `https://graph.instagram.com/${V}`;
 
 async function graph(url, { method = 'GET', token, body } = {}) {
-  const res = await fetch(url, {
-    method,
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (e) {
+    throw new Error(`No se pudo conectar con Meta (${e.cause?.code || e.name || e.message})`);
+  }
   let data = null;
   try { data = await res.json(); } catch { /* sin cuerpo */ }
   if (!res.ok || data?.error) {
-    const msg = data?.error?.message || `HTTP ${res.status}`;
+    const msg = data?.error?.error_user_msg || data?.error?.message || `HTTP ${res.status}`;
     const err = new Error(msg);
     err.graph = data?.error;
     throw err;
@@ -223,4 +229,50 @@ export function parseWebhook(body) {
     }
   }
   return out;
+}
+
+// ---------- Plantillas de WhatsApp ----------
+// Necesitan el ID de la cuenta de WhatsApp Business (WABA) del canal.
+function waba(ch) {
+  if (ch?.type !== 'whatsapp') throw new Error('Las plantillas solo existen en canales de WhatsApp');
+  if (!ch.wabaId) throw new Error('Falta el ID de la cuenta de WhatsApp Business en el canal (Canales y ajustes → editar)');
+  return ch.wabaId;
+}
+
+export async function listTemplates(ch) {
+  const out = [];
+  let url = `${FB}/${waba(ch)}/message_templates?fields=id,name,status,language,category,components,rejected_reason&limit=100`;
+  while (url && out.length < 1000) {
+    const data = await graph(url, { token: ch.accessToken });
+    out.push(...(data.data || []));
+    url = data.paging?.next || null;
+  }
+  return out;
+}
+
+export async function createTemplate(ch, body) {
+  return graph(`${FB}/${waba(ch)}/message_templates`, { method: 'POST', token: ch.accessToken, body });
+}
+
+export async function deleteTemplate(ch, name) {
+  return graph(`${FB}/${waba(ch)}/message_templates?name=${encodeURIComponent(name)}`, { method: 'DELETE', token: ch.accessToken });
+}
+
+// t = { name, language, headerText?, headerMedia?: { format, link }, body: [textos], buttons: [{ index, payload }] }
+export async function sendTemplate(ch, contact, t) {
+  const components = [];
+  if (t.headerText !== undefined) components.push({ type: 'header', parameters: [{ type: 'text', text: t.headerText }] });
+  if (t.headerMedia?.link) {
+    const kind = t.headerMedia.format.toLowerCase(); // image | video | document
+    components.push({ type: 'header', parameters: [{ type: kind, [kind]: { link: t.headerMedia.link } }] });
+  }
+  if (t.body?.length) components.push({ type: 'body', parameters: t.body.map((text) => ({ type: 'text', text })) });
+  for (const b of t.buttons || []) {
+    components.push({ type: 'button', sub_type: 'quick_reply', index: String(b.index), parameters: [{ type: 'payload', payload: b.payload }] });
+  }
+  const r = await graph(`${FB}/${ch.externalId}/messages`, {
+    method: 'POST', token: ch.accessToken,
+    body: { messaging_product: 'whatsapp', to: contact.externalId, type: 'template', template: { name: t.name, language: { code: t.language }, ...(components.length ? { components } : {}) } },
+  });
+  return { id: r?.messages?.[0]?.id };
 }

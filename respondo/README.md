@@ -26,6 +26,8 @@ Sin cuotas mensuales y con los datos en tu servidor.
   etiquetas, campos y notas, o le envías un flujo a mano.
 - **Contactos** con búsqueda, filtro por etiqueta y exportación a CSV.
 - **Difusiones** a un segmento (canales + etiquetas), ahora o programadas. Respetan la ventana de 24 h de Meta.
+- 📋 **Plantillas de WhatsApp**: créalas desde el panel (con vista previa), sigue su aprobación y envíalas desde la
+  bandeja, en difusiones o como paso de un flujo, también a quien lleva más de 24 h sin escribirte.
 - **Simulador**: prueba todo (mensajes, comentarios, historias, enlaces, botones) sin conectar ninguna red.
 - Panel con contraseña, instalable en el móvil, modo oscuro automático, copia de seguridad descargable.
 
@@ -122,8 +124,29 @@ Es el mismo proceso que siguen las herramientas comerciales; la diferencia es qu
 1. En tu app de Meta añade **WhatsApp** y registra tu número (WhatsApp → Configuración de la API).
 2. Crea un **usuario del sistema** en el Business Manager con permiso sobre la app y la cuenta de WhatsApp y genera un
    token permanente con `whatsapp_business_messaging` y `whatsapp_business_management`.
-3. En Respondo: **Añadir a mano** → WhatsApp → pega el **identificador del número de teléfono** y el token.
+3. En Respondo: **Añadir a mano** → WhatsApp → pega el **identificador del número de teléfono**, el token y el
+   **identificador de la cuenta de WhatsApp Business** (lo necesitan las plantillas; está en la misma pantalla de
+   Configuración de la API).
 4. En la configuración de webhooks de WhatsApp usa la misma URL y token, y suscríbete a `messages`.
+
+## Plantillas de WhatsApp
+
+WhatsApp solo deja escribir libremente durante las 24 h siguientes al último mensaje de la persona. Fuera de esa
+ventana hay que usar una **plantilla aprobada por Meta**.
+
+- **Crear**: menú **Plantillas WhatsApp** → **Nueva plantilla**. Elige categoría (**Marketing** para novedades y
+  ofertas; **Utilidad** para avisos de un pedido, cita o reserva), escribe el texto con variables {{1}}, {{2}}… y un
+  ejemplo para cada una, y añade si quieres encabezado, pie y hasta 3 botones (respuesta rápida o enlace). Meta la
+  revisa en minutos u horas; pulsa **Actualizar** para ver si ya está aprobada.
+- **Enviar**:
+  - En la **bandeja**, con el botón de plantilla junto al cuadro de texto.
+  - En **Difusiones** → «Plantilla de WhatsApp»: llega a todos tus contactos de WhatsApp del segmento.
+  - En un flujo, con el paso **Plantilla WhatsApp** (por ejemplo, tras «Esperar 2 días»). Sus botones de respuesta
+    rápida se unen al paso siguiente igual que los de un mensaje.
+- Las variables se rellenan con texto fijo o con datos del contacto: {{first_name}}, {{email}}…
+- Fuera de un flujo, pulsar un botón de respuesta rápida pone en marcha la automatización cuya palabra clave coincide
+  con el texto del botón.
+- Meta cobra las conversaciones que se abren con plantilla según la categoría y el país del destinatario.
 
 ## Respuestas con IA
 
@@ -147,8 +170,8 @@ otro modelo; si aun así no hay respuesta, la conversación pasa a una persona.
 ## Reglas de Meta que Respondo respeta
 
 - **Ventana de 24 h**: solo puedes escribir a alguien durante las 24 h siguientes a su último mensaje. La bandeja te
-  avisa y las difusiones omiten a quien esté fuera. (WhatsApp permite plantillas aprobadas fuera de la ventana; no
-  están incluidas todavía.)
+  avisa y las difusiones omiten a quien esté fuera. En WhatsApp puedes escribir fuera de la ventana con una
+  plantilla aprobada.
 - **Respuesta privada a comentarios**: tras un comentario solo se puede enviar **un** mensaje privado hasta que la
   persona conteste. Pon botones en el primer mensaje del flujo para que la conversación siga.
 - Botones: máximo 3, de hasta 20 caracteres.
@@ -161,6 +184,7 @@ respondo/
   server/engine.js    motor: disparadores, recorrido de flujos, esperas, difusiones
   server/meta.js      envío y lectura de Messenger, Instagram y WhatsApp
   server/ai.js        respuestas con IA (Claude)
+  server/templates.js plantillas de WhatsApp (validar, rellenar variables)
   server/store.js     almacenamiento en JSON con escritura atómica
   server/seed.js      flujos de ejemplo
   public/             panel (HTML, CSS y JavaScript sin dependencias)

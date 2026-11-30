@@ -1,5 +1,6 @@
 // Panel de Respondo: navegación, páginas y componentes compartidos.
 import { openBuilder } from './builder.js';
+import { tplPreview, tplVarFields, readVarFields, tplSelect, tplKey, STATUS, CATEGORY, LANGS } from './templates.js';
 
 // ---------- Utilidades ----------
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -121,6 +122,7 @@ export const I = {
   pause: svg('<path d="M8 5v14M16 5v14"/>'),
   logout: svg('<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l-5-5 5-5M5 12h11"/>'),
   edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
+  tpl: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'),
   refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
 };
 
@@ -167,6 +169,7 @@ const NAV = [
   ['bandeja', 'Bandeja', 'inbox'],
   ['contactos', 'Contactos', 'users'],
   ['difusiones', 'Difusiones', 'send'],
+  ['plantillas', 'Plantillas WhatsApp', 'tpl'],
   ['canales', 'Canales y ajustes', 'plug'],
 ];
 
@@ -207,7 +210,7 @@ function route() {
   const view = $('#view');
   view.innerHTML = '';
   $('#main').scrollTop = 0;
-  const pages = { inicio: pageHome, automatizaciones: pageTriggers, flujos: pageFlows, bandeja: pageInbox, contactos: pageContacts, difusiones: pageBroadcasts, canales: pageChannels };
+  const pages = { inicio: pageHome, automatizaciones: pageTriggers, flujos: pageFlows, bandeja: pageInbox, contactos: pageContacts, difusiones: pageBroadcasts, plantillas: pageTemplates, canales: pageChannels };
   (pages[page] || pageHome)(view, arg ? decodeURIComponent(arg) : undefined);
 }
 window.addEventListener('hashchange', route);
@@ -401,7 +404,7 @@ async function pageFlows(view, id) {
     return;
   }
   const [flows, triggers] = await Promise.all([api('GET', '/flows'), api('GET', '/triggers')]);
-  const COLORS = { ai: 'var(--n-ai)', message: 'var(--n-message)', input: 'var(--n-input)', delay: 'var(--n-delay)', condition: 'var(--n-condition)', action: 'var(--n-action)', random: 'var(--n-random)', goto: 'var(--n-goto)', start: 'var(--ok)' };
+  const COLORS = { ai: 'var(--n-ai)', template: 'var(--n-tpl)', message: 'var(--n-message)', input: 'var(--n-input)', delay: 'var(--n-delay)', condition: 'var(--n-condition)', action: 'var(--n-action)', random: 'var(--n-random)', goto: 'var(--n-goto)', start: 'var(--ok)' };
   const mini = (f) => {
     const xs = f.nodes.map((n) => n.x), ys = f.nodes.map((n) => n.y);
     const minX = Math.min(...xs), minY = Math.min(...ys), w = Math.max(...xs) - minX + 260, h = Math.max(...ys) - minY + 120;
@@ -471,9 +474,9 @@ async function pageInbox(view, contactId) {
         <button class="btn sm ${c.paused ? 'primary' : ''}" id="pauseBtn" title="Mientras está en pausa, el bot no responde a esta persona">${c.paused ? `${I.play} Reactivar bot` : `${I.pause} Atender yo`}</button>
         <button class="btn sm ghost icon" id="profBtn" title="Perfil">${I.user}</button></div>
       ${c.paused ? '<div class="banner ok">Estás atendiendo tú: el bot no responde hasta que lo reactives.</div>' : ''}
-      ${!c.inWindow ? '<div class="banner warn">Han pasado más de 24 h desde su último mensaje: Meta no deja escribirle hasta que vuelva a escribir.</div>' : ''}
+      ${!c.inWindow ? `<div class="banner warn">${c.channelType === 'whatsapp' ? 'Han pasado más de 24 h desde su último mensaje: solo puedes escribirle con una plantilla aprobada (botón de la izquierda del cuadro de texto).' : 'Han pasado más de 24 h desde su último mensaje: Meta no deja escribirle hasta que vuelva a escribir.'}</div>` : ''}
       <div class="msgs" id="msgs">${msgs.map(bubble).join('')}</div>
-      <form class="composer" id="composer"><textarea class="input" placeholder="${c.inWindow ? 'Escribe una respuesta… (Intro envía)' : 'Fuera de la ventana de 24 h'}" ${c.inWindow ? '' : 'disabled'}>${esc(keep)}</textarea>
+      <form class="composer" id="composer">${['whatsapp', 'sim'].includes(c.channelType) ? `<button type="button" class="btn icon" id="sendTpl" title="Enviar una plantilla de WhatsApp">${I.tpl}</button>` : ''}<textarea class="input" placeholder="${c.inWindow ? 'Escribe una respuesta… (Intro envía)' : 'Fuera de la ventana de 24 h'}" ${c.inWindow ? '' : 'disabled'}>${esc(keep)}</textarea>
         <button type="button" class="btn icon" id="suggest" title="Sugerir respuesta con IA" ${c.inWindow ? '' : 'disabled'}>✨</button>
         <button class="btn primary icon" ${c.inWindow ? '' : 'disabled'} aria-label="Enviar">${I.send}</button></form>`;
     const box = $('#msgs', chat); box.scrollTop = box.scrollHeight;
@@ -481,6 +484,7 @@ async function pageInbox(view, contactId) {
     $('#profBtn', chat).onclick = () => inbox.classList.toggle('show-profile');
     $('#pauseBtn', chat).onclick = tryOr(async () => { await api('PATCH', '/contacts/' + current, { paused: !c.paused }); loadChat(); loadProfile(); });
     const ta = $('textarea', chat);
+    $('#sendTpl', chat)?.addEventListener('click', () => sendTemplateModal(current));
     $('#suggest', chat).onclick = tryOr(async (e) => {
       const b = e.currentTarget;
       b.disabled = true; b.textContent = '…';
@@ -564,7 +568,7 @@ export function bubble(m, { clickable = false } = {}) {
   const btns = m.buttons?.length ? `<div class="btns">${m.buttons.map((b) => b.url
     ? `<span>↗ ${esc(b.title)}</span>`
     : clickable ? `<button data-payload="${esc(b.payload)}" data-title="${esc(b.title)}">${esc(b.title)}</button>` : `<span>${esc(b.title)}</span>`).join('')}</div>` : '';
-  const tag = m.kind === 'private_reply' ? '🔒 Respuesta privada · ' : m.source === 'ai' ? '✨ IA · ' : m.source === 'broadcast' ? '📢 Difusión · ' : m.source === 'agent' ? 'Tú · ' : m.dir === 'out' ? 'Bot · ' : '';
+  const tag = m.kind === 'template' ? '📋 Plantilla · ' : m.kind === 'private_reply' ? '🔒 Respuesta privada · ' : m.source === 'ai' ? '✨ IA · ' : m.source === 'broadcast' ? '📢 Difusión · ' : m.source === 'agent' ? 'Tú · ' : m.dir === 'out' ? 'Bot · ' : '';
   return `<div class="bubble ${cls} ${m.error ? 'err' : ''}">${m.image ? `<img src="${esc(m.image)}" alt="">` : ''}${esc(m.text || '')}${btns}${m.error ? `<span class="errtxt">No se envió: ${esc(m.error)}</span>` : ''}</div>
     <div class="stamp ${m.dir === 'out' ? 'r' : ''}">${tag}${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>`;
 }
@@ -619,7 +623,7 @@ async function pageBroadcasts(view) {
       ${b.stats ? ` · ${b.stats.sent} enviados${b.stats.skipped ? `, ${b.stats.skipped} fuera de ventana` : ''}${b.stats.failed ? `, ${b.stats.failed} fallidos` : ''}` : ''}</div></div>
       <span class="badge ${ST[b.status]?.[1]}">${ST[b.status]?.[0]}</span></li>`).join('')}</ul>`
       : '<div class="empty"><h3>Sin difusiones</h3>Avisa a tus contactos de una novedad, un directo o una oferta.</div>'}</div>
-    <p class="small muted" style="margin-top:14px">ℹ️ Meta solo permite escribir a quien te ha escrito en las últimas 24 h. Las difusiones se envían a esas personas y omiten al resto, para que tu cuenta no tenga problemas.</p></div>`;
+    <p class="small muted" style="margin-top:14px">ℹ️ Meta solo permite escribir a quien te ha escrito en las últimas 24 h. Las difusiones se envían a esas personas y omiten al resto, para que tu cuenta no tenga problemas. En WhatsApp puedes llegar a todos con una <a href="#/plantillas">plantilla aprobada</a>.</p></div>`;
   $('#newB', view).onclick = () => editBroadcast({ name: 'Difusión ' + new Date().toLocaleDateString(), text: '', filter: {} });
   view.addEventListener('click', (e) => { const li = e.target.closest('li[data-id]'); if (li) editBroadcast(list.find((b) => b.id === li.dataset.id)); });
   cleanup = onLive((type) => { if (type === 'broadcast') route(); });
@@ -628,7 +632,8 @@ async function pageBroadcasts(view) {
 async function editBroadcast(b) {
   const [flows, channels, tags] = await Promise.all([api('GET', '/flows'), api('GET', '/channels'), api('GET', '/tags')]);
   const locked = b.status === 'sending' || b.status === 'sent';
-  const mode = b.flowId ? 'flow' : 'text';
+  const templates = await api('GET', '/templates').catch(() => []);
+  const mode = b.template ? 'template' : b.flowId ? 'flow' : 'text';
   const local = (t) => { const d = new Date(t - new Date().getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
   const m = modal({
     title: locked ? b.name : b.id ? 'Editar difusión' : 'Nueva difusión', wide: true,
@@ -636,7 +641,10 @@ async function editBroadcast(b) {
       <div class="field"><label>Nombre interno</label><input class="input" name="name" value="${esc(b.name)}" required></div>
       <div class="field"><label>Qué se envía</label><div class="row">
         <label class="row" style="gap:6px"><input type="radio" name="mode" value="text" ${mode === 'text' ? 'checked' : ''}> Un mensaje</label>
-        <label class="row" style="gap:6px"><input type="radio" name="mode" value="flow" ${mode === 'flow' ? 'checked' : ''}> Un flujo (con botones, preguntas…)</label></div></div>
+        <label class="row" style="gap:6px"><input type="radio" name="mode" value="flow" ${mode === 'flow' ? 'checked' : ''}> Un flujo (con botones, preguntas…)</label>
+        <label class="row" style="gap:6px"><input type="radio" name="mode" value="template" ${mode === 'template' ? 'checked' : ''}> Plantilla de WhatsApp</label></div></div>
+      <div class="hidden" id="tplF"><div class="field">${tplSelect(templates, b.template)}</div><div class="grid2"><div id="tplVars"></div><div id="tplPrev" class="wa-chat"></div></div>
+        <div class="hint" style="margin:-6px 0 12px">Con plantilla llega a todos tus contactos de WhatsApp, aunque lleven más de 24 h sin escribirte. Los botones de respuesta rápida ponen en marcha la automatización cuya palabra clave coincida con el texto del botón.</div></div>
       <div class="field" id="textF"><textarea class="input" name="text" placeholder="Hola {{first_name}}, …">${esc(b.text || '')}</textarea>
         <div class="hint">Puedes usar {{first_name}}, {{name}} o cualquier campo, ej. {{email}}.</div></div>
       <div class="field hidden" id="flowF"><select class="input" name="flowId">${flows.map((f) => `<option value="${f.id}" ${f.id === b.flowId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
@@ -657,28 +665,48 @@ async function editBroadcast(b) {
   const tAny = chipInput($('#tAny', m.el), b.filter?.tagsAny || [], { cls: 'tag', placeholder: 'ej. lead' });
   const tNone = chipInput($('#tNone', m.el), b.filter?.tagsNone || [], { cls: 'tag', placeholder: 'ej. cliente' });
   const read = () => {
-    const isFlow = f.mode.value === 'flow';
+    const isFlow = f.mode.value === 'flow', isTpl = f.mode.value === 'template';
     const ids = $$('[name=ch]:checked', f).map((x) => x.value);
+    const t = isTpl && templates.find((x) => tplKey(x) === $('[data-tsel]', m.el).value);
     return {
-      name: f.name.value.trim(), text: isFlow ? '' : f.text.value, flowId: isFlow ? f.flowId.value : null,
+      name: f.name.value.trim(), text: isFlow || isTpl ? '' : f.text.value, flowId: isFlow ? f.flowId.value : null,
+      template: t ? { channelId: t.channelId, name: t.name, language: t.language, components: t.components, ...readVarFields($('#tplVars', m.el)) } : isTpl ? false : null,
       filter: { channelIds: ids.length === channels.length ? [] : ids, tagsAny: tAny.get(), tagsNone: tNone.get() },
       scheduledAt: f.when.value === 'later' ? new Date(f.at.value).getTime() : null,
     };
   };
   const sync = async () => {
-    $('#textF', m.el).classList.toggle('hidden', f.mode.value === 'flow');
+    $('#textF', m.el).classList.toggle('hidden', f.mode.value !== 'text');
+    $('#tplF', m.el).classList.toggle('hidden', f.mode.value !== 'template');
     $('#flowF', m.el).classList.toggle('hidden', f.mode.value !== 'flow');
     $('#goB', m.el) && ($('#goB', m.el).innerHTML = `${I.send} ${f.when.value === 'later' ? 'Programar' : 'Enviar ahora'}`);
-    const a = await api('POST', '/audience', { filter: read().filter });
-    $('#aud', m.el).textContent = `Llegará a ${a.reachable} de ${a.total} contactos (los demás llevan más de 24 h sin escribirte).`;
+    const d = read();
+    const a = await api('POST', '/audience', { filter: d.filter, template: d.template || (f.mode.value === 'template' ? {} : null) });
+    $('#aud', m.el).textContent = f.mode.value === 'template'
+      ? `Llegará a ${a.total} contactos de WhatsApp (y del simulador, si lo dejas marcado).`
+      : `Llegará a ${a.reachable} de ${a.total} contactos (los demás llevan más de 24 h sin escribirte).`;
   };
+  const drawTpl = () => {
+    const t = templates.find((x) => tplKey(x) === $('[data-tsel]', m.el).value);
+    const v = t && b.template && tplKey(b.template) === tplKey(t) ? b.template : {};
+    $('#tplVars', m.el).innerHTML = t ? tplVarFields(t.components, v) : '';
+    $('#tplPrev', m.el).innerHTML = t ? tplPreview(t.components, v) : '';
+  };
+  drawTpl();
+  m.el.addEventListener('change', (e) => { if (e.target.matches('[data-tsel]')) drawTpl(); });
+  m.el.addEventListener('input', (e) => {
+    if (!e.target.closest('#tplVars')) return;
+    const t = templates.find((x) => tplKey(x) === $('[data-tsel]', m.el).value);
+    if (t) $('#tplPrev', m.el).innerHTML = tplPreview(t.components, readVarFields($('#tplVars', m.el)));
+  });
   f.addEventListener('change', sync);
   f.addEventListener('keyup', (e) => { if (e.target.closest('.chips')) sync(); });
   sync();
   const save = async (send) => {
     const d = read();
     if (!d.name) return toast('Ponle un nombre', true);
-    if (!d.flowId && !d.text.trim()) return toast('Escribe el mensaje', true);
+    if (d.template === false) return toast('Elige una plantilla aprobada', true);
+    if (!d.flowId && !d.template && !d.text.trim()) return toast('Escribe el mensaje', true);
     if (!send) d.scheduledAt = null;
     const row = b.id ? await api('PUT', '/broadcasts/' + b.id, d) : await api('POST', '/broadcasts', d);
     if (send && !d.scheduledAt) await api('POST', `/broadcasts/${row.id}/send`);
@@ -801,6 +829,8 @@ function channelForm(c) {
       <div class="field"><label>Nombre</label><input class="input" name="name" value="${esc(c.name || '')}" required></div>
       ${c.id ? '' : `<div class="field"><label id="idl">ID</label><input class="input" name="externalId" required><div class="hint" id="idh"></div></div>`}
       <div class="field"><label>Token de acceso</label><textarea class="input" name="accessToken" placeholder="${c.id ? 'Déjalo vacío para no cambiarlo' : ''}" ${c.id ? '' : 'required'}></textarea></div>
+      <div class="field" id="wabaF"><label>ID de la cuenta de WhatsApp Business</label><input class="input" name="wabaId" value="${esc(c.wabaId || '')}">
+        <div class="hint">Para las plantillas. WhatsApp → Configuración de la API → «Identificador de la cuenta de WhatsApp Business».</div></div>
       <div class="field" id="apiF"><label>API de Instagram</label><select class="input" name="api">
         <option value="facebook" ${c.api !== 'instagram' ? 'selected' : ''}>Con página de Facebook (token de página)</option>
         <option value="instagram" ${c.api === 'instagram' ? 'selected' : ''}>Inicio de sesión de Instagram (token de Instagram)</option></select></div>
@@ -812,6 +842,7 @@ function channelForm(c) {
   const sync = () => {
     const type = f.type?.value || c.type;
     $('#apiF', m.el).classList.toggle('hidden', type !== 'instagram');
+    $('#wabaF', m.el).classList.toggle('hidden', type !== 'whatsapp');
     $('#userF', m.el).classList.toggle('hidden', type !== 'instagram');
     if ($('#idl', m.el)) {
       $('#idl', m.el).textContent = { instagram: 'ID de la cuenta de Instagram', messenger: 'ID de la página de Facebook', whatsapp: 'ID del número de teléfono' }[type];
@@ -824,6 +855,160 @@ function channelForm(c) {
     const d = Object.fromEntries(new FormData(f));
     if (c.id) await api('PUT', '/channels/' + c.id, d); else await api('POST', '/channels', d);
     m.close(); toast('Guardado'); route();
+  });
+}
+
+// ---------- Plantillas de WhatsApp ----------
+async function pageTemplates(view) {
+  const channels = (await api('GET', '/channels')).filter((c) => c.type === 'whatsapp');
+  view.innerHTML = `<div class="page">
+    <div class="page-head"><div class="grow"><h1>Plantillas de WhatsApp</h1><div class="sub">Mensajes aprobados por Meta: puedes enviarlos cuando quieras, también a quien lleva más de 24 h sin escribirte</div></div></div>
+    ${channels.length ? channels.map((c) => `<div class="card" style="margin-bottom:16px" data-ch="${c.id}">
+      <div class="card-head">${chIco('whatsapp')}<h2 class="grow">${esc(c.name)}</h2>
+        <button class="btn sm" data-refresh="${c.id}">${I.refresh} Actualizar</button><button class="btn sm primary" data-new="${c.id}" ${c.wabaId ? '' : 'disabled'}>${I.plus} Nueva plantilla</button></div>
+      <div data-list="${c.id}">${c.wabaId ? '<div class="empty">Cargando…</div>' : '<div class="empty"><h3>Falta un dato</h3>Edita el canal en <a href="#/canales">Canales y ajustes</a> y añade el ID de la cuenta de WhatsApp Business.</div>'}</div></div>`).join('')
+      : `<div class="card empty"><h3>No hay ningún WhatsApp conectado</h3>Conéctalo en Canales y ajustes para crear y enviar plantillas.<br><a class="btn primary" href="#/canales">${I.plug} Ir a Canales</a></div>`}
+    <div class="card pad"><h2 style="margin-bottom:10px">Cómo funcionan</h2>
+      <ul style="margin:0;padding-left:20px;line-height:1.8">
+        <li>Cada plantilla la revisa Meta antes de poder usarla (suele tardar de minutos a unas horas).</li>
+        <li><b>Utilidad</b>: avisos sobre algo que la persona ya ha pedido (pedido, cita, reserva). <b>Marketing</b>: novedades, ofertas, invitaciones. Meta cobra cada conversación iniciada con plantilla según su categoría y el país.</li>
+        <li>Úsalas en la <b>bandeja</b>, en <b>difusiones</b> y como paso <b>Plantilla WhatsApp</b> en los flujos (por ejemplo, después de una espera de 2 días).</li>
+        <li>Variables: escribe {{1}}, {{2}}… en el texto; al enviarla las rellenas con texto fijo o con datos del contacto como {{first_name}}.</li>
+      </ul></div></div>`;
+  const load = async (id, refresh) => {
+    const box = $(`[data-list="${id}"]`, view);
+    try {
+      const list = await api('GET', `/channels/${id}/templates${refresh ? '?refresh=1' : ''}`);
+      box.innerHTML = list.length ? `<ul class="list">${list.map((t) => `<li>
+        <div class="grow"><div class="row wrap"><b>${esc(t.name)}</b><span class="badge ${STATUS[t.status]?.[1] || ''}">${STATUS[t.status]?.[0] || esc(t.status)}</span>
+          <span class="badge">${CATEGORY[t.category] || esc(t.category)}</span><span class="small muted">${esc(LANGS[t.language] || t.language)}</span></div>
+          <div class="meta" style="margin-top:4px">${esc((t.components?.find((x) => x.type === 'BODY')?.text || '').slice(0, 160))}</div>
+          ${t.rejected_reason && t.rejected_reason !== 'NONE' ? `<div class="small" style="color:var(--bad)">Motivo: ${esc(t.rejected_reason)}</div>` : ''}</div>
+        <button class="btn sm ghost icon" data-preview="${esc(t.name)}|${esc(t.language)}" title="Ver">👁</button>
+        <button class="btn sm ghost icon danger" data-deltpl="${esc(t.name)}" title="Borrar">${I.trash}</button></li>`).join('')}</ul>`
+        : '<div class="empty"><h3>Aún no hay plantillas</h3>Crea la primera para escribir a tus contactos cuando quieras.</div>';
+      box._list = list;
+    } catch (e) { box.innerHTML = `<div class="empty" style="color:var(--bad)">${esc(e.message)}</div>`; }
+  };
+  for (const c of channels) if (c.wabaId) load(c.id);
+  view.addEventListener('click', tryOr(async (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    const card = t.closest('[data-ch]');
+    if (t.dataset.refresh) { await load(t.dataset.refresh, true); toast('Actualizado'); }
+    if (t.dataset.new) newTemplateModal(t.dataset.new, () => load(t.dataset.new));
+    if (t.dataset.deltpl && (await confirmBox(`¿Borrar la plantilla «${t.dataset.deltpl}» en todos sus idiomas? Meta no deja reutilizar el nombre durante 30 días.`))) {
+      await api('DELETE', `/channels/${card.dataset.ch}/templates/${encodeURIComponent(t.dataset.deltpl)}`); toast('Borrada'); load(card.dataset.ch);
+    }
+    if (t.dataset.preview) {
+      const [name, lang] = t.dataset.preview.split('|');
+      const tpl = $(`[data-list="${card.dataset.ch}"]`, view)._list.find((x) => x.name === name && x.language === lang);
+      modal({ title: name, body: tplPreview(tpl.components) });
+    }
+  }));
+}
+
+function newTemplateModal(channelId, done) {
+  const m = modal({
+    title: 'Nueva plantilla de WhatsApp', wide: true,
+    body: `<div class="tpl-editor"><form id="nt">
+      <div class="grid2"><div class="field"><label>Nombre</label><input class="input" name="name" required placeholder="ej. aviso_directo" pattern="[a-z0-9_]+">
+          <div class="hint">Minúsculas, números y _ . No lo ve el cliente.</div></div>
+        <div class="field"><label>Idioma</label><select class="input" name="language">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${k === 'es' ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+      <div class="field"><label>Categoría</label><select class="input" name="category">
+        <option value="MARKETING">Marketing: novedades, ofertas, invitaciones</option><option value="UTILITY">Utilidad: avisos de un pedido, cita o reserva</option></select></div>
+      <div class="field"><label>Encabezado (opcional)</label><input class="input" name="headerText" maxlength="60" placeholder="ej. ¡Directo mañana!"></div>
+      <div class="field hidden" id="hexF"><label>Ejemplo para {{1}} del encabezado</label><input class="input" name="headerExample"></div>
+      <div class="field"><label>Mensaje</label><textarea class="input" name="body" rows="5" maxlength="1024" required placeholder="Hola {{1}}, mañana a las 19 h hago un directo sobre…"></textarea>
+        <div class="row" style="margin-top:6px"><button type="button" class="btn sm" id="addVar">＋ Variable</button><span class="small muted">Añade {{1}}, {{2}}… donde irá el nombre u otro dato.</span></div></div>
+      <div id="examples"></div>
+      <div class="field"><label>Pie (opcional)</label><input class="input" name="footer" maxlength="60" placeholder="ej. Responde BAJA si no quieres más avisos"></div>
+      <div class="label" style="margin-bottom:8px">Botones (opcional, máx. 3)</div><div id="tbtns"></div>
+      <button type="button" class="btn sm" id="addTb">＋ Botón</button>
+    </form><div><div class="label" style="margin-bottom:8px">Vista previa</div><div id="ntPrev" class="wa-chat"></div></div></div>`,
+    foot: '<button class="btn" data-close>Cancelar</button><button class="btn primary" id="ntSave">Enviar a revisión</button>',
+  });
+  const f = $('#nt', m.el);
+  let buttons = [];
+  const examples = [];
+  const count = (t) => { const n = [...t.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((x) => Number(x[1])); return n.length ? Math.max(...n) : 0; };
+  const draw = () => {
+    const n = count(f.body.value);
+    $$('#examples [data-ex]', m.el).forEach((i) => { examples[Number(i.dataset.ex)] = i.value; });
+    $('#examples', m.el).innerHTML = n ? `<div class="grid2">${Array.from({ length: n }, (_, i) => `<div class="field"><label>Ejemplo para {{${i + 1}}}</label><input class="input" data-ex="${i}" value="${esc(examples[i] || '')}" placeholder="${i === 0 ? 'ej. Ana' : ''}"></div>`).join('')}</div>` : '';
+    $('#hexF', m.el).classList.toggle('hidden', !count(f.headerText.value));
+    $('#tbtns', m.el).innerHTML = buttons.map((b, i) => `<div class="btn-edit"><div class="row"><select class="input" data-bt="${i}" style="width:auto"><option value="QUICK_REPLY" ${b.type !== 'URL' ? 'selected' : ''}>Respuesta rápida</option><option value="URL" ${b.type === 'URL' ? 'selected' : ''}>Enlace</option></select>
+      <input class="input grow" data-btx="${i}" value="${esc(b.text)}" maxlength="25" placeholder="Texto"><button type="button" class="btn sm ghost icon danger" data-btdel="${i}">✕</button></div>
+      ${b.type === 'URL' ? `<input class="input" style="margin-top:6px" data-bu="${i}" value="${esc(b.url || '')}" placeholder="https://…">` : ''}</div>`).join('');
+    $('#addTb', m.el).classList.toggle('hidden', buttons.length >= 3);
+    preview();
+  };
+  const preview = () => {
+    $$('#examples [data-ex]', m.el).forEach((i) => { examples[Number(i.dataset.ex)] = i.value; });
+    const components = [];
+    if (f.headerText.value.trim()) components.push({ type: 'HEADER', format: 'TEXT', text: f.headerText.value });
+    components.push({ type: 'BODY', text: f.body.value || 'Tu mensaje…' });
+    if (f.footer.value.trim()) components.push({ type: 'FOOTER', text: f.footer.value });
+    if (buttons.some((b) => b.text)) components.push({ type: 'BUTTONS', buttons: buttons.filter((b) => b.text) });
+    $('#ntPrev', m.el).innerHTML = tplPreview(components, { vars: examples, headerVar: f.headerExample.value });
+  };
+  $('#addVar', m.el).onclick = () => {
+    const ta = f.body, n = count(ta.value) + 1, at = ta.selectionStart ?? ta.value.length;
+    ta.value = ta.value.slice(0, at) + `{{${n}}}` + ta.value.slice(ta.selectionEnd ?? at);
+    ta.focus(); draw();
+  };
+  $('#addTb', m.el).onclick = () => { buttons.push({ type: 'QUICK_REPLY', text: '' }); draw(); };
+  m.el.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.dataset.btx) buttons[Number(el.dataset.btx)].text = el.value;
+    else if (el.dataset.bu) buttons[Number(el.dataset.bu)].url = el.value;
+    else if (el.dataset.bt) { buttons[Number(el.dataset.bt)].type = el.value; draw(); return; }
+    if (el.name === 'body' || el.name === 'headerText') { if (count(el.value) !== (el._n ?? -1)) { el._n = count(el.value); draw(); el.focus(); return; } }
+    preview();
+  });
+  m.el.addEventListener('click', (e) => { const d = e.target.closest('[data-btdel]'); if (d) { buttons.splice(Number(d.dataset.btdel), 1); draw(); } });
+  draw();
+  $('#ntSave', m.el).onclick = tryOr(async () => {
+    if (!f.reportValidity()) return;
+    preview();
+    const d = Object.fromEntries(new FormData(f));
+    const r = await api('POST', `/channels/${channelId}/templates`, { ...d, bodyExamples: examples.slice(0, count(d.body)), buttons });
+    m.close();
+    toast(r.status === 'APPROVED' ? 'Plantilla aprobada' : 'Enviada a revisión de Meta');
+    done();
+  });
+}
+
+async function sendTemplateModal(contactId) {
+  const c = await api('GET', '/contacts/' + contactId);
+  let templates = await api('GET', '/templates');
+  if (c.channelType === 'whatsapp') templates = templates.filter((t) => t.channelId === c.channelId) .concat(templates.filter((t) => t.channelId !== c.channelId));
+  const m = modal({
+    title: 'Enviar plantilla', wide: true,
+    body: `<div class="field">${tplSelect(templates)}</div><div class="grid2"><div id="sv"></div><div id="sp" class="wa-chat"></div></div>
+      ${c.channelType === 'sim' ? '<p class="small muted">Simulador: la plantilla se muestra en el chat sin enviarse a WhatsApp.</p>' : ''}`,
+    foot: '<button class="btn" data-close>Cancelar</button><button class="btn primary" id="stGo">Enviar</button>',
+  });
+  const cur = () => templates.find((t) => tplKey(t) === $('[data-tsel]', m.el).value);
+  m.el.addEventListener('change', (e) => {
+    if (!e.target.matches('[data-tsel]')) return;
+    const t = cur();
+    const v = { vars: Array.from({ length: 10 }, (_, i) => (i === 0 ? '{{first_name}}' : '')) };
+    $('#sv', m.el).innerHTML = t ? tplVarFields(t.components, v) : '';
+    $('#sp', m.el).innerHTML = t ? tplPreview(t.components, { ...v, vars: v.vars.map((x) => x.replace('{{first_name}}', (c.name || '').split(' ')[0])) }) : '';
+  });
+  m.el.addEventListener('input', (e) => {
+    const t = cur();
+    if (!t || !e.target.closest('#sv')) return;
+    const v = readVarFields($('#sv', m.el));
+    const first = (c.name || '').split(' ')[0];
+    $('#sp', m.el).innerHTML = tplPreview(t.components, { ...v, vars: v.vars.map((x) => (x || '').replace(/\{\{\s*first_name[^}]*\}\}/g, first).replace(/\{\{\s*name\s*\}\}/g, c.name || '')) });
+  });
+  $('#stGo', m.el).onclick = tryOr(async () => {
+    const t = cur();
+    if (!t) return toast('Elige una plantilla', true);
+    await api('POST', `/contacts/${contactId}/template`, { template: { channelId: t.channelId, name: t.name, language: t.language, components: t.components, ...readVarFields($('#sv', m.el)) } });
+    m.close(); toast('Plantilla enviada');
   });
 }
 

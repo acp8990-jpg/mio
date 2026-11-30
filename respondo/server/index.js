@@ -10,6 +10,7 @@ import { Engine } from './engine.js';
 import { seed, seedAi } from './seed.js';
 import { AI, MODELS, DEFAULT_MODEL } from './ai.js';
 import * as meta from './meta.js';
+import { buildTemplate } from './templates.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PUBLIC = path.join(ROOT, 'public');
@@ -105,7 +106,7 @@ engine.on('broadcast', (b) => broadcastSse('broadcast', { id: b.id }));
 setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000);
 
 // ---------- Vistas de datos ----------
-const publicChannel = (c) => ({ ...c, accessToken: c.accessToken ? '••••' + c.accessToken.slice(-4) : '' });
+const publicChannel = ({ templates, ...c }) => ({ ...c, templateCount: templates?.length, accessToken: c.accessToken ? '••••' + c.accessToken.slice(-4) : '' });
 
 function lastMessage(contactId) {
   const m = store.all('messages');
@@ -170,7 +171,7 @@ const route = (method, pattern, handler) => {
 const EDITABLE = {
   flows: ['name', 'nodes', 'edges', 'folder'],
   triggers: ['name', 'type', 'active', 'keywords', 'match', 'postIds', 'publicReplies', 'flowId', 'channels', 'ref', 'addTags', 'cooldownHours'],
-  broadcasts: ['name', 'text', 'flowId', 'filter', 'scheduledAt', 'status'],
+  broadcasts: ['name', 'text', 'flowId', 'template', 'filter', 'scheduledAt', 'status'],
 };
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => k in obj).map((k) => [k, obj[k]]));
 
@@ -219,15 +220,12 @@ route('POST', '/api/flows/:id/duplicate', ({ id }) => {
 
 route('GET', '/api/stats', () => stats());
 
-route('GET', '/api/broadcasts/:id/audience', ({ id }) => {
-  const b = store.get('broadcasts', id);
+const audienceCount = (b) => {
   const all = engine.audience(b);
-  return { total: all.length, reachable: all.filter((c) => engine.inWindow(c)).length };
-});
-route('POST', '/api/audience', (_, body) => {
-  const all = engine.audience({ filter: body.filter || {} });
-  return { total: all.length, reachable: all.filter((c) => engine.inWindow(c)).length };
-});
+  return { total: all.length, reachable: b.template ? all.length : all.filter((c) => engine.inWindow(c)).length };
+};
+route('GET', '/api/broadcasts/:id/audience', ({ id }) => audienceCount(store.get('broadcasts', id)));
+route('POST', '/api/audience', (_, body) => audienceCount({ filter: body.filter || {}, template: body.template || null }));
 route('POST', '/api/broadcasts/:id/send', ({ id }) => {
   engine.sendBroadcast(id).catch((e) => console.error(e));
   return { ok: true };
@@ -327,7 +325,7 @@ route('GET', '/api/fields', () => {
 // Canales
 route('GET', '/api/channels', () => store.all('channels').map(publicChannel));
 route('POST', '/api/channels', (_, body) => {
-  const row = pick(body, ['type', 'name', 'externalId', 'accessToken', 'api', 'pageId', 'username']);
+  const row = pick(body, ['type', 'name', 'externalId', 'accessToken', 'api', 'pageId', 'username', 'wabaId']);
   if (!['instagram', 'messenger', 'whatsapp'].includes(row.type)) throw Object.assign(new Error('Tipo de canal no válido'), { status: 400 });
   if (!row.externalId || !row.accessToken) throw Object.assign(new Error('Faltan el ID y el token'), { status: 400 });
   const existing = store.find('channels', (c) => c.type === row.type && c.externalId === row.externalId);
@@ -335,7 +333,7 @@ route('POST', '/api/channels', (_, body) => {
   return publicChannel(store.insert('channels', row));
 });
 route('PUT', '/api/channels/:id', ({ id }, body) => {
-  const patch = pick(body, ['name', 'accessToken', 'api', 'username']);
+  const patch = pick(body, ['name', 'accessToken', 'api', 'username', 'wabaId']);
   if (!patch.accessToken) delete patch.accessToken;
   return publicChannel(store.update('channels', id, patch));
 });
@@ -365,6 +363,50 @@ route('POST', '/api/channels/:id/subscribe', async ({ id }) => {
   const ch = store.get('channels', id);
   if (!ch?.pageId) throw Object.assign(new Error('Este canal no tiene página de Facebook asociada'), { status: 400 });
   await meta.subscribePage(ch.pageId, ch.accessToken);
+  return { ok: true };
+});
+// Plantillas de WhatsApp
+const waChannel = (id) => {
+  const ch = store.get('channels', id);
+  if (ch?.type !== 'whatsapp') throw Object.assign(new Error('No es un canal de WhatsApp'), { status: 400 });
+  return ch;
+};
+const graphErr = (e) => Object.assign(e, { status: e.status || 502 });
+async function refreshTemplates(ch) {
+  const templates = await meta.listTemplates(ch).catch((e) => { throw graphErr(e); });
+  store.update('channels', ch.id, { templates, templatesAt: Date.now() });
+  return templates;
+}
+route('GET', '/api/templates', () => store.filter('channels', (c) => c.type === 'whatsapp').flatMap((c) =>
+  (c.templates || []).map((t) => ({ ...t, channelId: c.id, channelName: c.name }))));
+route('GET', '/api/channels/:id/templates', async ({ id }, _, q) => {
+  const ch = waChannel(id);
+  return q.get('refresh') || !ch.templates ? refreshTemplates(ch) : ch.templates;
+});
+route('POST', '/api/channels/:id/templates', async ({ id }, body) => {
+  const ch = waChannel(id);
+  let tpl;
+  try { tpl = buildTemplate(body); } catch (e) { throw Object.assign(e, { status: 400 }); }
+  const r = await meta.createTemplate(ch, tpl).catch((e) => { throw graphErr(e); });
+  await refreshTemplates(ch).catch(() => {});
+  return { ok: true, status: r.status, id: r.id };
+});
+route('DELETE', '/api/channels/:id/templates/:name', async ({ id, name }) => {
+  const ch = waChannel(id);
+  await meta.deleteTemplate(ch, name).catch((e) => { throw graphErr(e); });
+  await refreshTemplates(ch).catch(() => {});
+  return { ok: true };
+});
+route('POST', '/api/contacts/:id/template', async ({ id }, body) => {
+  const c = store.get('contacts', id);
+  if (!c) throw Object.assign(new Error('No existe'), { status: 404 });
+  const t = body.template || {};
+  if (!t.name || !t.language || !Array.isArray(t.components)) throw Object.assign(new Error('Elige una plantilla'), { status: 400 });
+  const ok = await engine.sendTemplate(c, t, {}, 'agent').catch((e) => { throw Object.assign(e, { status: 400 }); });
+  if (!ok) {
+    const last = store.filter('messages', (m) => m.contactId === id).at(-1);
+    throw Object.assign(new Error(last?.error || 'No se pudo enviar'), { status: 502 });
+  }
   return { ok: true };
 });
 route('GET', '/api/channels/:id/media', async ({ id }) => meta.listMedia(store.get('channels', id)));

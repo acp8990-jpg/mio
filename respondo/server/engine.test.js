@@ -187,3 +187,72 @@ test('IA: petición a Claude (modelo, respaldo, formato JSON, información del n
   ai.client.beta.messages.create = async () => ({ stop_reason: 'refusal', content: [] });
   assert.deepEqual(await ai.reply({ contact: { fields: {} }, messages: [] }), { reply: '', handoff: true, done: false, refused: true });
 });
+
+// ---------- Plantillas de WhatsApp ----------
+import { buildTemplate, tplInfo } from './templates.js';
+
+const TPL = {
+  name: 'aviso_directo', language: 'es',
+  components: [
+    { type: 'HEADER', format: 'TEXT', text: 'Directo mañana' },
+    { type: 'BODY', text: 'Hola {{1}}, mañana a las {{2}} hago un directo.' },
+    { type: 'FOOTER', text: 'Responde BAJA para no recibir avisos' },
+    { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Ver', url: 'https://x.co' }, { type: 'QUICK_REPLY', text: 'Me apunto' }] },
+  ],
+};
+
+test('plantillas: crear valida y monta los componentes para Meta', () => {
+  assert.throws(() => buildTemplate({ name: 'Mal Nombre', category: 'MARKETING', body: 'hola' }), /minúsculas/);
+  assert.throws(() => buildTemplate({ name: 'a', category: 'MARKETING', body: 'Hola {{2}}', bodyExamples: ['x', 'y'] }), /falta \{\{1\}\}/);
+  assert.throws(() => buildTemplate({ name: 'a', category: 'MARKETING', body: 'Hola {{1}}', bodyExamples: [''] }), /ejemplo/);
+  const t = buildTemplate({ name: 'aviso', category: 'UTILITY', language: 'es_ES', headerText: 'Tu pedido', body: 'Hola {{1}}, tu pedido {{2}} sale hoy', bodyExamples: ['Ana', '123'], footer: 'Tienda', buttons: [{ type: 'QUICK_REPLY', text: 'Gracias' }, { type: 'URL', text: 'Seguir', url: 'https://t.co/1' }] });
+  assert.equal(t.language, 'es_ES');
+  assert.deepEqual(t.components.map((c) => c.type), ['HEADER', 'BODY', 'FOOTER', 'BUTTONS']);
+  assert.deepEqual(t.components[1].example, { body_text: [['Ana', '123']] });
+  assert.equal(tplInfo(t.components).bodyVars, 2);
+});
+
+test('plantillas: paso de flujo en el simulador con botón que continúa el flujo', async () => {
+  const { store, engine, say, outs } = setup();
+  const flow = store.insert('flows', {
+    name: 'T', nodes: [
+      { id: 'start', type: 'start', data: {} },
+      { id: 't1', type: 'template', data: { template: { ...TPL, vars: ['{{first_name}}', '19 h'] } } },
+      { id: 'm1', type: 'message', data: { text: '¡Apuntado!' } },
+    ], edges: [{ from: 'start', to: 't1' }, { from: 't1', port: 'b1', to: 'm1' }],
+  });
+  store.insert('triggers', { type: 'keyword', active: true, keywords: ['directo'], flowId: flow.id, channels: [] });
+  await say('w1', { text: 'directo' });
+  const m = outs('w1').at(-1);
+  assert.equal(m.kind, 'template');
+  assert.match(m.text, /Hola Ana, mañana a las 19 h/);
+  assert.equal(m.buttons[1].payload, `n:${flow.id}:t1:1`);
+  await say('w1', { kind: 'postback', payload: m.buttons[1].payload });
+  assert.equal(outs('w1').at(-1).text, '¡Apuntado!');
+  assert.ok(engine);
+});
+
+test('plantillas: envío real a WhatsApp fuera de la ventana y difusión solo a WhatsApp', async () => {
+  const { store, engine } = setup();
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opt) => { calls.push([url, JSON.parse(opt.body)]); return new Response(JSON.stringify({ messages: [{ id: 'wamid' }] })); };
+  try {
+    const wa = store.insert('channels', { type: 'whatsapp', externalId: 'PH1', accessToken: 'T', wabaId: 'W1', name: 'WA' });
+    const ig = store.insert('channels', { type: 'instagram', externalId: 'IG1', accessToken: 'T', name: 'IG' });
+    const old = Date.now() - 5 * 86400000; // hace 5 días: fuera de la ventana de 24 h
+    const c = store.insert('contacts', { channelId: wa.id, externalId: '34600', name: 'Eva Ruiz', tags: [], fields: {}, subscribed: true, lastInboundAt: old });
+    store.insert('contacts', { channelId: ig.id, externalId: 'ig1', name: 'Leo', tags: [], fields: {}, subscribed: true, lastInboundAt: Date.now() });
+    const b = store.insert('broadcasts', { name: 'B', status: 'draft', filter: { channelIds: [wa.id, ig.id] }, template: { ...TPL, vars: ['{{first_name}}', '19 h'] } });
+    await engine.sendBroadcast(b.id);
+    assert.deepEqual(store.get('broadcasts', b.id).stats, { sent: 1, skipped: 0, failed: 0 });
+    assert.equal(calls.length, 1);
+    const [url, body] = calls[0];
+    assert.match(url, /\/PH1\/messages$/);
+    assert.equal(body.type, 'template');
+    assert.equal(body.to, '34600');
+    assert.deepEqual(body.template.language, { code: 'es' });
+    assert.deepEqual(body.template.components, [{ type: 'body', parameters: [{ type: 'text', text: 'Eva' }, { type: 'text', text: '19 h' }] }]);
+    assert.ok(store.filter('messages', (m) => m.contactId === c.id && m.kind === 'template' && m.mid === 'wamid').length);
+  } finally { globalThis.fetch = realFetch; }
+});

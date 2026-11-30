@@ -1,6 +1,7 @@
 // Motor de automatizaciones: decide qué disparador salta con cada evento y recorre los flujos nodo a nodo.
 import { EventEmitter } from 'node:events';
 import * as meta from './meta.js';
+import { tplInfo, fillVars } from './templates.js';
 
 const MAX_STEPS = 60;
 const WINDOW_MS = 24 * 3600 * 1000; // ventana de 24 h de Meta para mensajes no promocionales
@@ -254,6 +255,14 @@ export class Engine extends EventEmitter {
           this.emit('contact', contact);
           break;
         }
+        case 'template': {
+          // Solo WhatsApp (y el simulador); en Instagram o Messenger este paso se salta
+          const ch = s.get('channels', contact.channelId);
+          if (d.template && (ch?.type === 'whatsapp' || ch?.type === 'sim')) {
+            await this.sendTemplate(contact, d.template, { ...ctx, flowId: flow.id, nodeId: node.id });
+          }
+          break;
+        }
         case 'delay': {
           const ms = Math.max(1, Number(d.amount) || 1) * (UNIT_MS[d.unit] || UNIT_MS.m);
           const next = this.#next(flow, node.id, 'out');
@@ -364,6 +373,46 @@ export class Engine extends EventEmitter {
     }
   }
 
+  // tpl = { name, language, components, vars: [], headerVar, headerMedia }
+  async sendTemplate(contact, tpl, ctx = {}, source = 'flow') {
+    const s = this.store;
+    const channel = s.get('channels', contact.channelId);
+    if (!channel || !['whatsapp', 'sim'].includes(channel.type)) throw new Error('Las plantillas solo se pueden enviar por WhatsApp');
+    const info = tplInfo(tpl.components);
+    const val = (v) => render(v, contact).trim() || '-'; // Meta rechaza variables vacías
+    const body = Array.from({ length: info.bodyVars }, (_, i) => val(tpl.vars?.[i] ?? ''));
+    const headerText = info.header?.format === 'TEXT' && info.header.vars ? val(tpl.headerVar ?? '') : undefined;
+    const media = info.header && info.header.format !== 'TEXT' ? { format: info.header.format, link: tpl.headerMedia } : undefined;
+    const quick = info.buttons.filter((b) => b.type === 'QUICK_REPLY');
+    const payloadFor = (b) => (ctx.flowId ? `n:${ctx.flowId}:${ctx.nodeId}:${b.index}` : b.text);
+    const preview = [info.header?.format === 'TEXT' ? fillVars(info.header.text, [headerText]) : '', fillVars(info.body, body), info.footer]
+      .filter(Boolean).join('\n\n');
+    const row = {
+      contactId: contact.id, dir: 'out', kind: 'template', template: tpl.name, text: preview, image: media?.format === 'IMAGE' ? media.link : undefined,
+      buttons: info.buttons.map((b) => (b.type === 'URL' ? { title: b.text, url: b.url } : { title: b.text, payload: payloadFor(b) })),
+      at: Date.now(), source, flowId: ctx.flowId, nodeId: ctx.nodeId,
+    };
+    try {
+      if (media && !media.link) throw new Error(`La plantilla «${tpl.name}» necesita un enlace para su ${media.format === 'IMAGE' ? 'imagen' : media.format === 'VIDEO' ? 'vídeo' : 'documento'}`);
+      if (channel.type === 'whatsapp') {
+        const r = await meta.sendTemplate(channel, contact, {
+          name: tpl.name, language: tpl.language, headerText, headerMedia: media, body,
+          buttons: ctx.flowId ? quick.map((b) => ({ index: b.index, payload: payloadFor(b) })) : [],
+        });
+        row.mid = r?.id;
+      }
+      s.insert('messages', row);
+      if (ctx.flowId) this.#event('sent', { flowId: ctx.flowId, nodeId: ctx.nodeId, contactId: contact.id });
+      this.emit('message', contact);
+      return true;
+    } catch (e) {
+      s.insert('messages', { ...row, error: e.message });
+      this.emit('message', contact);
+      console.error('[plantilla]', e.message);
+      return false;
+    }
+  }
+
   #fail(contact, text) {
     this.store.insert('messages', { contactId: contact.id, dir: 'out', kind: 'system', text, error: text, at: Date.now() });
     this.emit('message', contact);
@@ -379,8 +428,10 @@ export class Engine extends EventEmitter {
   // ---------- Difusiones ----------
   audience(b) {
     const f = b.filter || {};
+    const wa = b.template ? new Set(this.store.filter('channels', (ch) => ch.type === 'whatsapp' || ch.type === 'sim').map((ch) => ch.id)) : null;
     return this.store.filter('contacts', (c) =>
       c.subscribed &&
+      (!wa || wa.has(c.channelId)) &&
       (!f.channelIds?.length || f.channelIds.includes(c.channelId)) &&
       (!f.tagsAny?.length || f.tagsAny.some((t) => c.tags.includes(t))) &&
       (!f.tagsNone?.length || !f.tagsNone.some((t) => c.tags.includes(t))));
@@ -394,8 +445,9 @@ export class Engine extends EventEmitter {
     const stats = { sent: 0, skipped: 0, failed: 0 };
     const flow = b.flowId ? s.get('flows', b.flowId) : null;
     for (const c of this.audience(b)) {
-      if (!this.inWindow(c)) { stats.skipped++; continue; }
-      if (flow) {
+      if (b.template) {
+        (await this.sendTemplate(c, b.template, {}, 'broadcast')) ? stats.sent++ : stats.failed++;
+      } else if (!this.inWindow(c)) { stats.skipped++; continue; } else if (flow) {
         await this.run(c, flow, this.#next(flow, this.#start(flow)?.id, 'out'));
         stats.sent++;
       } else {

@@ -24,6 +24,7 @@
   --sim: #7a5af8;
   --n-message: #3b82f6;
   --n-ai: #7c3aed;
+  --n-tpl: #15803d;
   --n-input: #0ea5a4;
   --n-delay: #a16207;
   --n-condition: #8b5cf6;
@@ -357,3 +358,16 @@ table.table { width: 100%; border-collapse: collapse; }
   .palette button span.lbl { display: none; }
   .b-top .hide-m { display: none; }
 }
+
+/* ---------- Plantillas de WhatsApp ---------- */
+.wa-chat { background: #efeae2; border-radius: 12px; padding: 14px; min-height: 120px; }
+@media (prefers-color-scheme: dark) { .wa-chat { background: #0b141a; } }
+.wa-bubble { background: var(--panel); border-radius: 10px; border-top-left-radius: 3px; padding: 8px 10px; max-width: 320px; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 1px rgba(0,0,0,.12); font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
+.wa-bubble b { font-size: 14px; }
+.wa-bubble small { color: var(--ink-3); font-size: 12px; }
+.wa-bubble img { width: 100%; border-radius: 8px; max-height: 160px; object-fit: cover; }
+.wa-media { background: var(--panel-2); border-radius: 8px; padding: 22px; text-align: center; color: var(--ink-3); }
+.wa-btn { display: block; text-align: center; color: #0a84c6; font-weight: 600; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+.tpl-editor { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; }
+.tpl-editor > div:last-child { position: sticky; top: 0; align-self: start; }
+@media (max-width: 760px) { .tpl-editor { grid-template-columns: 1fr; } }
