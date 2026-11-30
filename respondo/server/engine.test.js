@@ -311,3 +311,29 @@ test('plan Premium por variable del servidor', () => {
   process.env.RESPONDO_PLAN = 'premium';
   try { assert.equal(new Plan(store).info.id, 'premium'); assert.ok(new Plan(store).can('ai')); } finally { delete process.env.RESPONDO_PLAN; }
 });
+
+// ---------- Demostración ----------
+import { seedDemo } from './demo.js';
+
+test('demostración: datos de ejemplo y ningún envío a Meta', async () => {
+  const { store, engine } = setup();
+  seedAi(store);
+  seedDemo(store);
+  assert.ok(store.all('contacts').length >= 20);
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error('no debería llamar a Meta'); };
+  try {
+    const c = store.find('contacts', (x) => x.name === 'Andrea López');
+    assert.ok(await engine.send(c, { text: 'hola' }, {}, 'agent'));
+    const wa = store.find('channels', (x) => x.type === 'whatsapp');
+    const w = store.find('contacts', (x) => x.channelId === wa.id);
+    assert.ok(await engine.sendTemplate(w, { ...wa.templates[0], vars: ['Ana', '19 h'] }, {}, 'agent'));
+    await engine.handleEvent({ channelId: store.find('channels', (x) => x.type === 'instagram').id, kind: 'comment', text: 'guia', commentId: 'c', from: { id: 'nuevo', username: 'n' } });
+    assert.equal(calls, 0);
+  } finally { globalThis.fetch = realFetch; }
+  // Las horas de cada conversación están ordenadas
+  const c = store.find('contacts', (x) => x.name === 'Carlos Ruiz');
+  const ts = store.filter('messages', (m) => m.contactId === c.id).map((m) => m.at);
+  assert.deepEqual(ts, [...ts].sort((a, b) => a - b));
+});

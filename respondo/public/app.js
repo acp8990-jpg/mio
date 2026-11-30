@@ -159,7 +159,7 @@ export const onLive = (fn) => { listeners.add(fn); return () => listeners.delete
 async function boot() {
   const me = await fetch('/api/me').then((r) => r.json());
   if (!me.authed) return loginView(me.needsSetup);
-  shell();
+  shell(me);
   if (!stream) {
     stream = new EventSource('/api/stream');
     for (const type of ['message', 'contact', 'broadcast']) {
@@ -197,7 +197,7 @@ const NAV = [
   ['canales', 'Canales y ajustes', 'plug'],
 ];
 
-function shell() {
+function shell(me = {}) {
   app.innerHTML = `<div class="shell">
     <nav class="side" id="side">
       <div class="brand"><img src="icon.svg" alt="">Respondo<a href="#/canales" id="planBadge" class="plan-badge"></a></div>
@@ -206,7 +206,7 @@ function shell() {
       <button class="btn test-btn" id="simBtn">${I.play} Probar en el simulador</button>
       <a class="nav" href="#" id="logout">${I.logout}<span>Salir</span></a>
     </nav>
-    <div class="main" id="main"><div class="mobile-bar"><button class="btn ghost icon" style="color:#fff" id="menuBtn">${I.menu}</button><b>Respondo</b></div><div id="view"></div></div>
+    <div class="main" id="main"><div class="mobile-bar"><button class="btn ghost icon" style="color:#fff" id="menuBtn">${I.menu}</button><b>Respondo</b></div>${me.demo ? '<div class="demo-bar">Versión de demostración: las cuentas y conversaciones son de ejemplo, no se envía nada a Instagram, Facebook ni WhatsApp y los datos vuelven a empezar cada vez que se reinicia. Prueba el bot con <b>Probar en el simulador</b>.</div>' : ''}<div id="view"></div></div>
   </div>`;
   $('#menuBtn').onclick = () => $('#side').classList.add('open');
   $('#side').addEventListener('click', (e) => { if (e.target === $('#side') || e.target.closest('.nav')) $('#side').classList.remove('open'); });

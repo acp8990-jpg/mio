@@ -4,6 +4,8 @@ import * as meta from './meta.js';
 import { tplInfo, fillVars } from './templates.js';
 
 const MAX_STEPS = 60;
+// Simulador y canales de demostración: se registra todo pero no se envía nada a Meta
+const offline = (ch) => ch.type === 'sim' || !!ch.demo;
 const WINDOW_MS = 24 * 3600 * 1000; // ventana de 24 h de Meta para mensajes no promocionales
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
@@ -71,7 +73,7 @@ export class Engine extends EventEmitter {
         channelId: channel.id, externalId: ev.from.id, name: ev.from.name || ev.from.username || '',
         username: ev.from.username || '', avatar: '', tags: [], fields: {}, subscribed: true, paused: false,
       });
-      if (channel.type !== 'sim') {
+      if (!offline(channel)) {
         meta.fetchProfile(channel, ev.from.id).then((p) => {
           if (p.name || p.username) { s.update('contacts', contact.id, p); this.emit('contact', contact); }
         });
@@ -166,7 +168,7 @@ export class Engine extends EventEmitter {
 
     const ctx = {};
     if (ev.kind === 'comment') {
-      if (trigger.publicReplies?.length && channel.type !== 'sim') {
+      if (trigger.publicReplies?.length && !offline(channel)) {
         const reply = trigger.publicReplies[Math.floor(Math.random() * trigger.publicReplies.length)];
         meta.replyToComment(channel, ev.commentId, render(reply, contact)).catch((e) => this.#fail(contact, 'Respuesta pública: ' + e.message));
       } else if (trigger.publicReplies?.length) {
@@ -371,7 +373,7 @@ export class Engine extends EventEmitter {
     if (!channel) return false;
     const row = { contactId: contact.id, dir: 'out', text: msg.text, image: msg.image, buttons: msg.buttons, at: Date.now(), source, flowId: ctx.flowId, nodeId: ctx.nodeId };
     try {
-      if (channel.type !== 'sim') {
+      if (!offline(channel)) {
         const r = await meta.sendMessage(channel, contact, msg, { commentId: ctx.commentId });
         row.mid = r?.id;
       }
@@ -409,7 +411,7 @@ export class Engine extends EventEmitter {
     };
     try {
       if (media && !media.link) throw new Error(`La plantilla «${tpl.name}» necesita un enlace para su ${media.format === 'IMAGE' ? 'imagen' : media.format === 'VIDEO' ? 'vídeo' : 'documento'}`);
-      if (channel.type === 'whatsapp') {
+      if (channel.type === 'whatsapp' && !channel.demo) {
         const r = await meta.sendTemplate(channel, contact, {
           name: tpl.name, language: tpl.language, headerText, headerMedia: media, body,
           buttons: ctx.flowId ? quick.map((b) => ({ index: b.index, payload: payloadFor(b) })) : [],

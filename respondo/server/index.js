@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Store, uid } from './store.js';
 import { Engine } from './engine.js';
 import { seed, seedAi } from './seed.js';
+import { seedDemo } from './demo.js';
 import { AI, MODELS, DEFAULT_MODEL } from './ai.js';
 import { Plan, verifyCode } from './plan.js';
 import * as meta from './meta.js';
@@ -28,6 +29,8 @@ if (process.env.META_APP_SECRET) S.appSecret = process.env.META_APP_SECRET;
 if (process.env.META_VERIFY_TOKEN) S.verifyToken = process.env.META_VERIFY_TOKEN;
 seed(store);
 seedAi(store);
+const DEMO = process.env.RESPONDO_DEMO === '1';
+if (DEMO) seedDemo(store);
 store.flush();
 engine.startScheduler();
 
@@ -397,6 +400,7 @@ const waChannel = (id) => {
 };
 const graphErr = (e) => Object.assign(e, { status: e.status || 502 });
 async function refreshTemplates(ch) {
+  if (ch.demo) return ch.templates || [];
   const templates = await meta.listTemplates(ch).catch((e) => { throw graphErr(e); });
   store.update('channels', ch.id, { templates, templatesAt: Date.now() });
   return templates;
@@ -412,12 +416,17 @@ route('POST', '/api/channels/:id/templates', async ({ id }, body) => {
   const ch = waChannel(id);
   let tpl;
   try { tpl = buildTemplate(body); } catch (e) { throw Object.assign(e, { status: 400 }); }
+  if (ch.demo) {
+    store.update('channels', ch.id, { templates: [...(ch.templates || []), { id: uid('t'), ...tpl, status: 'PENDING' }] });
+    return { ok: true, status: 'PENDING' };
+  }
   const r = await meta.createTemplate(ch, tpl).catch((e) => { throw graphErr(e); });
   await refreshTemplates(ch).catch(() => {});
   return { ok: true, status: r.status, id: r.id };
 });
 route('DELETE', '/api/channels/:id/templates/:name', async ({ id, name }) => {
   const ch = waChannel(id);
+  if (ch.demo) { store.update('channels', ch.id, { templates: (ch.templates || []).filter((t) => t.name !== name) }); return { ok: true }; }
   await meta.deleteTemplate(ch, name).catch((e) => { throw graphErr(e); });
   await refreshTemplates(ch).catch(() => {});
   return { ok: true };
@@ -435,7 +444,10 @@ route('POST', '/api/contacts/:id/template', async ({ id }, body) => {
   }
   return { ok: true };
 });
-route('GET', '/api/channels/:id/media', async ({ id }) => meta.listMedia(store.get('channels', id)));
+route('GET', '/api/channels/:id/media', async ({ id }) => {
+  const ch = store.get('channels', id);
+  return ch?.demo ? ch.media || [] : meta.listMedia(ch);
+});
 
 // Ajustes
 route('GET', '/api/settings', (_, __, ___, req) => ({
@@ -494,7 +506,7 @@ route('POST', '/api/sim/message', async (_, body) => {
 // ---------- Servidor ----------
 async function handleApi(req, res, url) {
   const p = url.pathname;
-  if (p === '/api/me' && req.method === 'GET') return json(res, 200, { authed: authed(req), needsSetup: needsSetup() });
+  if (p === '/api/me' && req.method === 'GET') return json(res, 200, { authed: authed(req), needsSetup: needsSetup(), demo: DEMO });
   if (p === '/api/setup' && req.method === 'POST') {
     if (!needsSetup()) return fail(res, 403, 'Ya hay contraseña');
     const { password } = await bodyJson(req);

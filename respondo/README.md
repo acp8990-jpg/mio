@@ -52,6 +52,32 @@ Abre <http://localhost:3000>, crea tu contraseña y pulsa **Probar en el simulad
 
 Tests del motor: `npm test`.
 
+## Prueba alfa gratis (solo para ver la interfaz)
+
+Con la variable `RESPONDO_DEMO=1`, Respondo arranca con una tienda de ejemplo: canales de Instagram, Facebook y
+WhatsApp ficticios, unos 20 contactos, conversaciones, estadísticas, plantillas y difusiones. Las cuentas de ejemplo no
+envían nada a Meta, y en el panel aparece un aviso de que es una demostración. Para probarlo en tu ordenador:
+
+```bash
+RESPONDO_DEMO=1 RESPONDO_PLAN=premium npm start
+```
+
+Para tenerlo en internet gratis y abrirlo desde el móvil o pasárselo a alguien, usa **Render** (plan gratuito):
+
+1. Crea una cuenta en <https://render.com> entrando con GitHub y dale acceso a este repositorio.
+2. **New → Blueprint**, elige el repositorio y la rama donde esté Respondo. Render lee el archivo `render.yaml` de la
+   raíz del repositorio.
+3. Te pedirá `ADMIN_PASSWORD`: la contraseña para entrar al panel. Pon una larga.
+4. Pulsa **Apply** y espera a que termine (unos minutos). La dirección será del tipo `https://respondo-demo-xxxx.onrender.com`.
+
+Si el Blueprint diera algún error, hazlo a mano: **New → Web Service** → el repositorio → *Root Directory* `respondo`,
+*Build Command* `npm ci --omit=dev`, *Start Command* `node server/index.js`, plan *Free*, y en *Environment* añade
+`RESPONDO_DEMO=1`, `RESPONDO_PLAN=premium`, `NODE_VERSION=22` y `ADMIN_PASSWORD`.
+
+Límites del plan gratuito: si nadie lo usa durante un rato se duerme y la siguiente visita tarda cerca de un minuto en
+abrir; y al reiniciarse vuelve a los datos de ejemplo (no guarda lo que cambies). Para atender mensajes reales hace falta
+un servidor siempre encendido con disco, como se explica a continuación.
+
 ## Ponerlo en internet
 
 Meta solo envía los avisos (webhooks) a una dirección **HTTPS pública** que esté siempre encendida. Opciones:

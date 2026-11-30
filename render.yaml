@@ -1,0 +1,22 @@
+# Prueba alfa de Respondo en Render (plan gratuito): datos de demostración, todo Premium.
+# Render → New → Blueprint → elige este repositorio. Te pedirá la contraseña del panel (ADMIN_PASSWORD).
+# En el plan gratuito el servidor se duerme si nadie lo usa y los datos vuelven a la demostración al reiniciarse:
+# sirve para ver la interfaz, no para atender clientes reales (para eso, ver respondo/README.md → Ponerlo en internet).
+services:
+  - type: web
+    name: respondo-demo
+    runtime: node
+    plan: free
+    rootDir: respondo
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /api/me
+    envVars:
+      - key: RESPONDO_DEMO
+        value: "1"
+      - key: RESPONDO_PLAN
+        value: premium
+      - key: NODE_VERSION
+        value: "22"
+      - key: ADMIN_PASSWORD
+        sync: false
