@@ -19,6 +19,9 @@ Sin cuotas mensuales y con los datos en tu servidor.
   - Esperar (segundos a días), Condición (etiqueta, campo, suscripción, ventana de 24 h), Acciones (etiquetas, campos,
     pasar a una persona, baja, webhook a Zapier/Make), Aleatorio A/B e Ir a otro flujo.
   - En cada paso ves cuántas veces se envió y cuántos clics tuvo cada botón.
+- ✨ **Respuestas con IA** (Claude): el paso «Respuesta IA» contesta con la información de tu negocio, puede seguir
+  conversando varios mensajes y te pasa la conversación cuando no sabe algo, piden una persona o hay una queja.
+  En la bandeja, ✨ te redacta una respuesta para que la revises. Ver [Respuestas con IA](#respuestas-con-ia).
 - **Bandeja** en tiempo real con todas las conversaciones: respondes tú, pausas el bot («Atender yo»), editas
   etiquetas, campos y notas, o le envías un flujo a mano.
 - **Contactos** con búsqueda, filtro por etiqueta y exportación a CSV.
@@ -32,6 +35,10 @@ Necesitas [Node.js 20 o superior](https://nodejs.org).
 
 ```bash
 cd respondo
+```
+
+```bash
+npm install
 ```
 
 ```bash
@@ -72,6 +79,7 @@ Variables de entorno (todas opcionales):
 | `ADMIN_PASSWORD` | Contraseña del panel. Si no la pones, la creas al abrirlo por primera vez. |
 | `META_APP_SECRET` | Clave secreta de tu app de Meta (también se puede poner en el panel). |
 | `META_VERIFY_TOKEN` | Token de verificación del webhook (si no, se genera uno). |
+| `ANTHROPIC_API_KEY` | Clave de la API de Claude para las respuestas con IA (también se puede poner en el panel). |
 | `GRAPH_VERSION` | Versión de la API Graph (`v23.0` por defecto). |
 
 Los datos se guardan en `DATA_DIR/db.json`. Haz copias desde **Canales y ajustes → Descargar copia de seguridad**
@@ -117,6 +125,25 @@ Es el mismo proceso que siguen las herramientas comerciales; la diferencia es qu
 3. En Respondo: **Añadir a mano** → WhatsApp → pega el **identificador del número de teléfono** y el token.
 4. En la configuración de webhooks de WhatsApp usa la misma URL y token, y suscríbete a `messages`.
 
+## Respuestas con IA
+
+1. Crea una clave en <https://console.anthropic.com/settings/keys> (se paga por uso en tu cuenta de Anthropic).
+2. En **Canales y ajustes → Respuestas con IA** pega la clave, elige el modelo y escribe la **información del negocio**:
+   qué vendes, precios, envíos, horarios, devoluciones, preguntas frecuentes. La IA solo afirma lo que esté ahí. Usa
+   **Probar** para ver cómo contesta.
+3. Para que la IA atienda todo lo que no encaje en otra automatización: en **Automatizaciones** activa «Asistente IA»
+   y desactiva «Respuesta por defecto» (y «Mensaje de bienvenida» si quieres que la IA salude también).
+   O añade el paso **Respuesta IA** donde quieras dentro de cualquier flujo.
+
+El paso «Respuesta IA» tiene dos salidas: **Al terminar** (la persona ya tiene lo que buscaba o se llegó al máximo de
+respuestas) y **Necesita una persona** (no sabe la respuesta, piden hablar con alguien, hay una queja o la IA falla).
+Si esa segunda salida no está conectada, el bot se pausa solo y la conversación aparece en **Bandeja → Para mí**.
+Una palabra clave de otra automatización corta la conversación con la IA.
+
+Modelos: **Opus 5.5** (mejor calidad, por defecto), **Sonnet 5.5** o **Haiku 5.5** (unas 40 veces más barato que Opus;
+suficiente para preguntas frecuentes). Si un modelo declina responder, Opus y Sonnet reintentan automáticamente en
+otro modelo; si aun así no hay respuesta, la conversación pasa a una persona.
+
 ## Reglas de Meta que Respondo respeta
 
 - **Ventana de 24 h**: solo puedes escribir a alguien durante las 24 h siguientes a su último mensaje. La bandeja te
@@ -133,6 +160,7 @@ respondo/
   server/index.js     servidor HTTP, API del panel, webhook, tiempo real (SSE)
   server/engine.js    motor: disparadores, recorrido de flujos, esperas, difusiones
   server/meta.js      envío y lectura de Messenger, Instagram y WhatsApp
+  server/ai.js        respuestas con IA (Claude)
   server/store.js     almacenamiento en JSON con escritura atómica
   server/seed.js      flujos de ejemplo
   public/             panel (HTML, CSS y JavaScript sin dependencias)

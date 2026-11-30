@@ -1,13 +1,18 @@
 {
   "name": "respondo",
   "version": "1.0.0",
-  "description": "Automatización de mensajes para Instagram, Messenger y WhatsApp: flujos visuales, palabras clave, comentarios, bandeja y difusiones.",
+  "description": "Automatización de mensajes para Instagram, Messenger y WhatsApp: flujos visuales, IA, palabras clave, comentarios, bandeja y difusiones.",
   "type": "module",
   "private": true,
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node --test server/engine.test.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0"
   }
 }

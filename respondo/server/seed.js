@@ -49,3 +49,25 @@ export function seed(store) {
   store.insert('triggers', { name: 'Mensaje de bienvenida', type: 'welcome', active: true, flowId: welcomeFlow.id, channels: [], runs: 0 });
   store.insert('triggers', { name: 'Respuesta por defecto', type: 'default', active: true, flowId: welcomeFlow.id, channels: [], runs: 0, cooldownHours: 12 });
 }
+
+// Flujo de ejemplo con IA (se añade una sola vez, también en instalaciones ya existentes)
+export function seedAi(store) {
+  if (store.settings.seededAi) return;
+  store.settings.seededAi = true;
+  const flow = store.insert('flows', {
+    id: uid('f'),
+    name: 'Asistente IA',
+    nodes: [
+      { id: 'start', type: 'start', x: 40, y: 140, data: {} },
+      { id: 'ai1', type: 'ai', x: 300, y: 100, data: { instructions: 'Resuelve sus dudas sobre el negocio. Si muestra interés en comprar, invítale a dejar su email.', conversation: true, maxTurns: 10, fallbackText: '' } },
+      { id: 'm1', type: 'message', x: 640, y: 220, data: { text: 'Te paso con una persona del equipo, en breve te responde 🙂' } },
+      { id: 'a1', type: 'action', x: 940, y: 220, data: { actions: [{ type: 'add_tag', tag: 'quiere-humano' }, { type: 'pause' }] } },
+    ],
+    edges: [
+      { from: 'start', port: 'out', to: 'ai1' },
+      { from: 'ai1', port: 'human', to: 'm1' },
+      { from: 'm1', port: 'out', to: 'a1' },
+    ],
+  });
+  store.insert('triggers', { name: 'Asistente IA (responde lo que no encaje en otra automatización)', type: 'default', active: false, flowId: flow.id, channels: [], runs: 0, cooldownHours: 0 });
+}

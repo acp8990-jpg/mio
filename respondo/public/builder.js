@@ -3,6 +3,7 @@
 
 const TYPES = {
   message: { name: 'Mensaje', ico: '💬', color: 'var(--n-message)', data: () => ({ text: '', buttons: [] }) },
+  ai: { name: 'Respuesta IA', ico: '✨', color: 'var(--n-ai)', data: () => ({ instructions: '', conversation: true, maxTurns: 10, fallbackText: '' }) },
   input: { name: 'Pregunta', ico: '❓', color: 'var(--n-input)', data: () => ({ text: '¿Me dejas tu email?', field: 'email', validate: 'email', retryText: '' }) },
   delay: { name: 'Esperar', ico: '⏱', color: 'var(--n-delay)', data: () => ({ amount: 5, unit: 'm' }) },
   condition: { name: 'Condición', ico: '🔀', color: 'var(--n-condition)', data: () => ({ kind: 'tag', op: 'has', tag: '' }) },
@@ -98,6 +99,10 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
           <div class="txt ${d.text ? '' : 'empty'}">${d.text ? preview(d.text) : 'Escribe el mensaje…'}</div>
           ${(d.buttons || []).map((b, i) => `<div class="nbtn">${b.url ? '↗ ' : ''}${esc(b.title || 'Botón')}${!b.url && st.clicks?.['b' + i] ? `<span class="cnt">${st.clicks['b' + i]} clics</span>` : ''}${b.url ? '' : port(n.id, 'b' + i)}</div>`).join('')}</div>
           <div class="port-row">Después${port(n.id, 'out')}</div>`;
+      case 'ai':
+        return `<div class="node-body"><div class="txt ${d.instructions ? '' : 'empty'}">${d.instructions ? esc(d.instructions) : 'Responde con la información de tu negocio'}</div>
+          <div class="line small">${d.conversation ? `Sigue conversando (hasta ${esc(d.maxTurns || 10)} mensajes)` : 'Responde una vez'}</div></div>
+          <div class="port-row">Al terminar${port(n.id, 'out')}</div><div class="port-row no">Necesita una persona${port(n.id, 'human')}</div>`;
       case 'input':
         return `<div class="node-body"><div class="txt">${preview(d.text)}</div>
           <div class="line small">Guarda la respuesta en <b>${esc(d.field || '—')}</b> · ${VALID[d.validate] || ''}</div></div>
@@ -274,6 +279,13 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
           ${(d.buttons || []).length < 3 ? '<button class="btn sm" data-a="addBtn">＋ Botón</button>' : ''}
           <label class="row small" style="margin-top:14px"><input type="checkbox" data-k="typing" ${d.typing ? 'checked' : ''}> Pausa breve antes del siguiente mensaje (parece más humano)</label>
           <p class="small muted">Instagram/Messenger: máx. 640 caracteres con botones y 20 por botón. En comentarios, este primer mensaje va como respuesta privada.</p>`;
+      } else if (n.type === 'ai') {
+        html += `<div class="field"><label>Indicaciones para este paso (opcional)</label><textarea class="input" data-k="instructions" rows="4" placeholder="ej. Ayúdale a elegir talla y, si le interesa, pídele el email">${esc(d.instructions || '')}</textarea>
+            <div class="hint">La información de tu negocio, el tono y la clave se configuran en Canales y ajustes → Respuestas con IA.</div></div>
+          <label class="row small" style="margin-bottom:12px"><input type="checkbox" data-k="conversation" data-rerender ${d.conversation ? 'checked' : ''}> Seguir conversando: cada mensaje nuevo lo responde la IA</label>
+          ${d.conversation ? `<div class="field"><label>Máximo de respuestas seguidas</label><input class="input" type="number" min="1" max="50" data-k="maxTurns" value="${esc(d.maxTurns || 10)}" style="width:100px"><div class="hint">Al llegar al máximo, o cuando la persona ya tiene lo que buscaba, sigue por «Al terminar». Una palabra clave de otra automatización también corta la conversación.</div></div>` : ''}
+          <div class="field"><label>Si la IA falla, enviar</label><input class="input" data-k="fallbackText" value="${esc(d.fallbackText || '')}" placeholder="(nada; pasa directamente a una persona)"></div>
+          <p class="small muted">Cuando no sabe algo, la persona pide hablar con alguien o está molesta, sigue por «Necesita una persona». Si esa salida no está conectada, el bot se pausa solo para que respondas tú.</p>`;
       } else if (n.type === 'input') {
         html += `<div class="field"><label>Pregunta</label><textarea class="input" data-k="text" rows="3">${esc(d.text)}</textarea></div>${vars()}
           <div class="field"><label>Guardar la respuesta en el campo</label><input class="input" data-k="field" list="fieldsDl" value="${esc(d.field || '')}">${fieldList()}</div>
@@ -457,7 +469,7 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
     const add = e.target.closest('[data-add]');
     if (add) {
       const from = sel?.kind === 'node' && node(sel.id);
-      const free = from && from.type !== 'goto' && !edgeFrom(from.id, 'out') && ['start', 'message', 'input', 'delay', 'action'].includes(from.type);
+      const free = from && from.type !== 'goto' && !edgeFrom(from.id, 'out') && ['start', 'message', 'input', 'delay', 'action', 'ai'].includes(from.type);
       addNode(add.dataset.add, free ? { x: from.x + 340, y: from.y } : null, free ? { node: from.id, port: 'out' } : null);
       return;
     }

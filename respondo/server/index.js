@@ -7,14 +7,16 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Store, uid } from './store.js';
 import { Engine } from './engine.js';
-import { seed } from './seed.js';
+import { seed, seedAi } from './seed.js';
+import { AI, MODELS, DEFAULT_MODEL } from './ai.js';
 import * as meta from './meta.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.PORT) || 3000;
 const store = new Store(path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'db.json'));
-const engine = new Engine(store);
+const ai = new AI(store);
+const engine = new Engine(store, { ai });
 
 const S = store.settings;
 S.secret ||= crypto.randomBytes(32).toString('hex');
@@ -22,6 +24,7 @@ S.verifyToken ||= 'respondo-' + crypto.randomBytes(6).toString('hex');
 if (process.env.META_APP_SECRET) S.appSecret = process.env.META_APP_SECRET;
 if (process.env.META_VERIFY_TOKEN) S.verifyToken = process.env.META_VERIFY_TOKEN;
 seed(store);
+seedAi(store);
 store.flush();
 engine.startScheduler();
 
@@ -296,6 +299,20 @@ route('POST', '/api/contacts/:id/flow', async ({ id }, body) => {
   if (wasPaused) store.update('contacts', id, { paused: true });
   return { ok: true };
 });
+// IA: redactar una respuesta para que la revise una persona, o probar la configuración
+route('POST', '/api/contacts/:id/suggest', async ({ id }) => {
+  const c = store.get('contacts', id);
+  if (!c) throw Object.assign(new Error('No existe'), { status: 404 });
+  const r = await ai.reply({ contact: c, messages: store.filter('messages', (m) => m.contactId === id), mode: 'draft' })
+    .catch((e) => { throw Object.assign(e, { status: 502 }); });
+  return { text: r.reply, handoff: r.handoff };
+});
+route('POST', '/api/ai/test', async (_, body) => {
+  const contact = { name: 'Cliente de prueba', fields: {} };
+  const r = await ai.reply({ contact, messages: [{ dir: 'in', text: String(body.text || 'Hola, ¿qué ofrecéis?').slice(0, 1000) }] })
+    .catch((e) => { throw Object.assign(e, { status: 502 }); });
+  return r;
+});
 route('GET', '/api/tags', () => [...new Set(store.all('contacts').flatMap((c) => c.tags))].sort());
 route('GET', '/api/fields', () => {
   const s = new Set(['email', 'phone']);
@@ -358,10 +375,27 @@ route('GET', '/api/settings', (_, __, ___, req) => ({
   appSecretSet: !!S.appSecret,
   webhookUrl: `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}/webhook`,
   passwordFromEnv: !!process.env.ADMIN_PASSWORD,
+  ai: {
+    configured: ai.configured,
+    keyFromEnv: !S.aiApiKey && !!process.env.ANTHROPIC_API_KEY,
+    keyHint: S.aiApiKey ? '••••' + S.aiApiKey.slice(-4) : '',
+    model: S.aiModel || DEFAULT_MODEL, models: MODELS, effort: S.aiEffort || 'low',
+    name: S.aiName || '', tone: S.aiTone || '', knowledge: S.aiKnowledge || '',
+  },
 }));
 route('PUT', '/api/settings', (_, body) => {
   if (body.verifyToken) S.verifyToken = String(body.verifyToken);
   if (body.appSecret !== undefined) S.appSecret = String(body.appSecret);
+  if (body.ai) {
+    const a = body.ai;
+    if (a.apiKey) S.aiApiKey = String(a.apiKey).trim();
+    if (a.clearKey) delete S.aiApiKey;
+    if (a.model && MODELS[a.model]) S.aiModel = a.model;
+    if (['low', 'medium', 'high'].includes(a.effort)) S.aiEffort = a.effort;
+    for (const [k, f, max] of [['name', 'aiName', 100], ['tone', 'aiTone', 300], ['knowledge', 'aiKnowledge', 30000]]) {
+      if (typeof a[k] === 'string') S[f] = a[k].slice(0, max);
+    }
+  }
   if (body.newPassword) {
     if (String(body.newPassword).length < 8) throw Object.assign(new Error('La contraseña necesita 8 caracteres o más'), { status: 400 });
     S.passwordHash = hashPw(String(body.newPassword));

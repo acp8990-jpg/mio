@@ -401,7 +401,7 @@ async function pageFlows(view, id) {
     return;
   }
   const [flows, triggers] = await Promise.all([api('GET', '/flows'), api('GET', '/triggers')]);
-  const COLORS = { message: 'var(--n-message)', input: 'var(--n-input)', delay: 'var(--n-delay)', condition: 'var(--n-condition)', action: 'var(--n-action)', random: 'var(--n-random)', goto: 'var(--n-goto)', start: 'var(--ok)' };
+  const COLORS = { ai: 'var(--n-ai)', message: 'var(--n-message)', input: 'var(--n-input)', delay: 'var(--n-delay)', condition: 'var(--n-condition)', action: 'var(--n-action)', random: 'var(--n-random)', goto: 'var(--n-goto)', start: 'var(--ok)' };
   const mini = (f) => {
     const xs = f.nodes.map((n) => n.x), ys = f.nodes.map((n) => n.y);
     const minX = Math.min(...xs), minY = Math.min(...ys), w = Math.max(...xs) - minX + 260, h = Math.max(...ys) - minY + 120;
@@ -474,12 +474,22 @@ async function pageInbox(view, contactId) {
       ${!c.inWindow ? '<div class="banner warn">Han pasado más de 24 h desde su último mensaje: Meta no deja escribirle hasta que vuelva a escribir.</div>' : ''}
       <div class="msgs" id="msgs">${msgs.map(bubble).join('')}</div>
       <form class="composer" id="composer"><textarea class="input" placeholder="${c.inWindow ? 'Escribe una respuesta… (Intro envía)' : 'Fuera de la ventana de 24 h'}" ${c.inWindow ? '' : 'disabled'}>${esc(keep)}</textarea>
+        <button type="button" class="btn icon" id="suggest" title="Sugerir respuesta con IA" ${c.inWindow ? '' : 'disabled'}>✨</button>
         <button class="btn primary icon" ${c.inWindow ? '' : 'disabled'} aria-label="Enviar">${I.send}</button></form>`;
     const box = $('#msgs', chat); box.scrollTop = box.scrollHeight;
     $('#back', chat).onclick = () => { inbox.classList.remove('open'); current = null; history.replaceState(null, '', '#/bandeja'); };
     $('#profBtn', chat).onclick = () => inbox.classList.toggle('show-profile');
     $('#pauseBtn', chat).onclick = tryOr(async () => { await api('PATCH', '/contacts/' + current, { paused: !c.paused }); loadChat(); loadProfile(); });
     const ta = $('textarea', chat);
+    $('#suggest', chat).onclick = tryOr(async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true; b.textContent = '…';
+      try {
+        const r = await api('POST', `/contacts/${current}/suggest`);
+        ta.value = r.text; ta.focus();
+        if (r.handoff) toast('La IA cree que esto necesita tu criterio: revisa antes de enviar');
+      } finally { b.disabled = false; b.textContent = '✨'; }
+    });
     ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#composer', chat).requestSubmit(); } };
     $('#composer', chat).onsubmit = tryOr(async (e) => {
       e.preventDefault();
@@ -554,7 +564,7 @@ export function bubble(m, { clickable = false } = {}) {
   const btns = m.buttons?.length ? `<div class="btns">${m.buttons.map((b) => b.url
     ? `<span>↗ ${esc(b.title)}</span>`
     : clickable ? `<button data-payload="${esc(b.payload)}" data-title="${esc(b.title)}">${esc(b.title)}</button>` : `<span>${esc(b.title)}</span>`).join('')}</div>` : '';
-  const tag = m.kind === 'private_reply' ? '🔒 Respuesta privada · ' : m.source === 'broadcast' ? '📢 Difusión · ' : m.source === 'agent' ? 'Tú · ' : m.dir === 'out' ? 'Bot · ' : '';
+  const tag = m.kind === 'private_reply' ? '🔒 Respuesta privada · ' : m.source === 'ai' ? '✨ IA · ' : m.source === 'broadcast' ? '📢 Difusión · ' : m.source === 'agent' ? 'Tú · ' : m.dir === 'out' ? 'Bot · ' : '';
   return `<div class="bubble ${cls} ${m.error ? 'err' : ''}">${m.image ? `<img src="${esc(m.image)}" alt="">` : ''}${esc(m.text || '')}${btns}${m.error ? `<span class="errtxt">No se envió: ${esc(m.error)}</span>` : ''}</div>
     <div class="stamp ${m.dir === 'out' ? 'r' : ''}">${tag}${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>`;
 }
@@ -704,6 +714,23 @@ async function pageChannels(view) {
         <div class="hint">Con ella se comprueba que cada aviso viene de verdad de Meta. Sin ella cualquiera podría simular mensajes.</div></div>
       <button class="btn primary" id="saveS">Guardar</button></div>
 
+    <div class="card pad" style="margin-bottom:16px" id="aiCard"><div class="row" style="margin-bottom:6px"><h2 class="grow">✨ Respuestas con IA</h2>${s.ai.configured ? '<span class="badge ok">activa</span>' : '<span class="badge warn">sin clave</span>'}</div>
+      <p class="muted" style="margin:0 0 14px">Usa Claude para contestar con la información de tu negocio. Añade el paso «Respuesta IA» a un flujo, o activa la automatización «Asistente IA». En la bandeja, ✨ te sugiere una respuesta.</p>
+      <div class="grid2"><div class="field"><label>Clave de la API de Claude ${s.ai.keyFromEnv ? '<span class="badge">del servidor</span>' : ''}</label>
+          <div class="row"><input class="input grow" id="aiKey" type="password" autocomplete="off" placeholder="${s.ai.keyHint ? s.ai.keyHint + ' (vacío = no cambiar)' : 'sk-ant-…'}">${s.ai.keyHint ? '<button class="btn" id="aiClear" title="Quitar la clave">Quitar</button>' : ''}</div>
+          <div class="hint">Se crea en <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Cada respuesta se cobra por uso en tu cuenta de Anthropic.</div></div>
+        <div class="field"><label>Modelo</label><select class="input" id="aiModel">${Object.entries(s.ai.models).map(([k, v]) => `<option value="${k}" ${s.ai.model === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+          <div class="hint">Haiku cuesta unas 40 veces menos que Opus y basta para preguntas frecuentes.</div></div></div>
+      <div class="grid2"><div class="field"><label>Nombre del asistente</label><input class="input" id="aiName" value="${esc(s.ai.name)}" placeholder="ej. Lucía, de la tienda"></div>
+        <div class="field"><label>Tono</label><input class="input" id="aiTone" value="${esc(s.ai.tone)}" placeholder="ej. cercano, con algún emoji, tuteando"></div></div>
+      <div class="field"><label>Información del negocio</label><textarea class="input" id="aiKnowledge" rows="9" placeholder="Qué vendes, precios, horarios, envíos, devoluciones, preguntas frecuentes, enlaces…">${esc(s.ai.knowledge)}</textarea>
+        <div class="hint">La IA solo afirma lo que esté aquí; si le preguntan otra cosa, te pasa la conversación.</div></div>
+      <div class="field"><label>Cuánto piensa antes de responder</label><select class="input" id="aiEffort" style="max-width:320px">
+        ${[['low', 'Poco: rápido y barato (recomendado)'], ['medium', 'Normal'], ['high', 'Mucho: preguntas complicadas']].map(([k, v]) => `<option value="${k}" ${s.ai.effort === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      <div class="row wrap"><button class="btn primary" id="aiSave">Guardar</button>
+        <input class="input grow" id="aiTestQ" placeholder="Pregunta de prueba, ej. ¿hacéis envíos a Canarias?" style="max-width:360px"><button class="btn" id="aiTest">Probar</button></div>
+      <div id="aiTestOut" class="hidden" style="margin-top:12px"></div></div>
+
     <div class="card pad" style="margin-bottom:16px"><h2 style="margin-bottom:14px">Seguridad</h2>
       ${s.passwordFromEnv ? '<p class="muted">La contraseña viene de la variable ADMIN_PASSWORD del servidor.</p>' : `<div class="row wrap"><input class="input" id="pw" type="password" placeholder="Nueva contraseña (8+)" style="max-width:280px" autocomplete="new-password"><button class="btn" id="savePw">Cambiar contraseña</button></div>`}
       <div style="margin-top:14px"><a class="btn" href="/api/export" download="respondo-copia.json">Descargar copia de seguridad</a></div></div>
@@ -746,6 +773,22 @@ async function pageChannels(view) {
     const body = { verifyToken: $('#vt', view).value.trim() };
     if ($('#secret', view).value) body.appSecret = $('#secret', view).value.trim();
     await api('PUT', '/settings', body); toast('Guardado'); route();
+  });
+  const aiBody = () => ({ ai: {
+    apiKey: $('#aiKey', view).value.trim() || undefined, model: $('#aiModel', view).value, effort: $('#aiEffort', view).value,
+    name: $('#aiName', view).value, tone: $('#aiTone', view).value, knowledge: $('#aiKnowledge', view).value,
+  } });
+  $('#aiSave', view).onclick = tryOr(async () => { await api('PUT', '/settings', aiBody()); toast('Guardado'); route(); });
+  $('#aiClear', view)?.addEventListener('click', tryOr(async () => { await api('PUT', '/settings', { ai: { clearKey: true } }); toast('Clave quitada'); route(); }));
+  $('#aiTest', view).onclick = tryOr(async (e) => {
+    const b = e.currentTarget, out = $('#aiTestOut', view);
+    b.disabled = true; b.textContent = 'Pensando…';
+    try {
+      await api('PUT', '/settings', aiBody());
+      const r = await api('POST', '/ai/test', { text: $('#aiTestQ', view).value });
+      out.classList.remove('hidden');
+      out.innerHTML = `<div class="bubble out" style="max-width:100%">${esc(r.reply || '(sin respuesta)')}</div>${r.handoff ? '<div class="small muted" style="margin-top:6px">→ Aquí pasaría la conversación a una persona.</div>' : ''}`;
+    } finally { b.disabled = false; b.textContent = 'Probar'; }
   });
   $('#savePw', view)?.addEventListener('click', tryOr(async () => { await api('PUT', '/settings', { newPassword: $('#pw', view).value }); $('#pw', view).value = ''; toast('Contraseña cambiada'); }));
 }

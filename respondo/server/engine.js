@@ -37,9 +37,10 @@ const VALIDATORS = {
 };
 
 export class Engine extends EventEmitter {
-  constructor(store) {
+  constructor(store, { ai = null } = {}) {
     super();
     this.store = store;
+    this.ai = ai;
     this.locks = new Map();
   }
 
@@ -111,7 +112,15 @@ export class Engine extends EventEmitter {
       if (wait && now - wait.createdAt < 48 * 3600 * 1000) {
         const flow = s.get('flows', wait.flowId);
         const node = flow?.nodes.find((n) => n.id === wait.nodeId);
-        if (node) {
+        // Conversación con la IA: cada mensaje vuelve al paso de IA, salvo que active una palabra clave
+        if (node && wait.kind === 'ai') {
+          s.remove('waits', wait.id);
+          const kw = this.#pickTrigger(channel, contact, ev, false);
+          if (!kw || kw.type !== 'keyword') {
+            await this.run(contact, flow, node.id, { aiTurn: (wait.turn || 1) + 1 });
+            return;
+          }
+        } else if (node) {
           const value = String(ev.text || '').trim();
           const ok = (VALIDATORS[node.data.validate] || VALIDATORS.any)(value);
           if (!ok) {
@@ -215,6 +224,35 @@ export class Engine extends EventEmitter {
           s.removeWhere('waits', (w) => w.contactId === contact.id);
           s.insert('waits', { contactId: contact.id, flowId: flow.id, nodeId: node.id });
           return;
+        }
+        case 'ai': {
+          const turn = ctx.aiTurn || 1;
+          delete ctx.aiTurn;
+          let r;
+          try {
+            if (!this.ai) throw new Error('La IA no está disponible');
+            r = await this.ai.reply({ contact, messages: s.filter('messages', (m) => m.contactId === contact.id), instructions: d.instructions || '' });
+          } catch (e) {
+            this.#fail(contact, 'IA: ' + e.message);
+            r = { reply: d.fallbackText ? render(d.fallbackText, contact) : '', handoff: true, done: false };
+          }
+          if (r.reply) {
+            await this.send(contact, { text: r.reply }, { ...ctx, flowId: flow.id, nodeId: node.id }, 'ai');
+            delete ctx.commentId;
+          }
+          if (r.handoff) {
+            s.update('contacts', contact.id, { needsHuman: true });
+            port = 'human';
+            // Sin paso conectado a «Necesita una persona», el bot se pausa solo
+            if (!this.#next(flow, node.id, 'human')) s.update('contacts', contact.id, { paused: true });
+          } else if (d.conversation && !r.done && turn < (Number(d.maxTurns) || 10)) {
+            s.removeWhere('waits', (w) => w.contactId === contact.id);
+            s.insert('waits', { contactId: contact.id, flowId: flow.id, nodeId: node.id, kind: 'ai', turn });
+            this.#event('node', { flowId: flow.id, nodeId: node.id, contactId: contact.id, port: 'wait' });
+            return;
+          }
+          this.emit('contact', contact);
+          break;
         }
         case 'delay': {
           const ms = Math.max(1, Number(d.amount) || 1) * (UNIT_MS[d.unit] || UNIT_MS.m);

@@ -109,3 +109,81 @@ test('firma del webhook', () => {
   assert.ok(!verifySignature(body, sig, 'otro'));
   assert.ok(!verifySignature(body, undefined, 's3cr3t'));
 });
+
+// ---------- IA ----------
+import { AI } from './ai.js';
+import { seedAi } from './seed.js';
+
+function aiSetup(replies) {
+  const env = setup();
+  const calls = [];
+  env.engine.ai = { reply: async (args) => { calls.push(args); const r = replies.shift(); if (r instanceof Error) throw r; return r; } };
+  seedAi(env.store);
+  // La IA responde lo que no encaje: desactivamos la respuesta por defecto clásica y activamos la de IA
+  for (const t of env.store.filter('triggers', (t) => t.type === 'default')) t.active = t.name.startsWith('Asistente IA');
+  for (const t of env.store.filter('triggers', (t) => t.type === 'welcome')) t.active = false;
+  return { ...env, calls };
+}
+
+test('IA: conversa varios turnos y termina', async () => {
+  const { say, outs, calls, store } = aiSetup([
+    { reply: 'Enviamos a toda España en 48 h.', handoff: false, done: false },
+    { reply: '¡A ti! Que tengas buen día.', handoff: false, done: true },
+  ]);
+  await say('a1', { text: '¿hacéis envíos?' });
+  assert.equal(outs('a1').at(-1).text, 'Enviamos a toda España en 48 h.');
+  assert.equal(outs('a1').at(-1).source, 'ai');
+  assert.ok(store.find('waits', (w) => w.kind === 'ai'), 'sigue esperando el siguiente mensaje');
+  await say('a1', { text: 'gracias!' });
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].messages.some((m) => m.text === '¿hacéis envíos?'), 'recibe el historial');
+  assert.ok(!store.find('waits', (w) => w.kind === 'ai'), 'la conversación terminó');
+});
+
+test('IA: pasa a una persona por la salida «Necesita una persona»', async () => {
+  const { say, outs, store } = aiSetup([{ reply: 'Eso te lo confirma mi compañera.', handoff: true, done: false }]);
+  await say('a2', { text: 'quiero devolver mi pedido' });
+  const c = store.find('contacts', (x) => x.externalId === 'a2');
+  assert.match(outs('a2').at(-1).text, /Te paso con una persona/);
+  assert.equal(c.paused, true);
+  assert.ok(c.tags.includes('quiere-humano'));
+});
+
+test('IA: una palabra clave corta la conversación con la IA', async () => {
+  const { say, outs, calls } = aiSetup([{ reply: 'Hola, ¿en qué te ayudo?', handoff: false, done: false }]);
+  await say('a3', { text: 'hola' });
+  await say('a3', { text: 'guia' });
+  assert.equal(calls.length, 1);
+  assert.match(outs('a3').at(-1).text, /guía gratis/);
+});
+
+test('IA: si falla, avisa y pausa el bot', async () => {
+  const { say, store } = aiSetup([new Error('sin clave')]);
+  await say('a4', { text: 'hola' });
+  const c = store.find('contacts', (x) => x.externalId === 'a4');
+  assert.ok(store.filter('messages', (m) => m.contactId === c.id && m.kind === 'system').some((m) => /sin clave/.test(m.text)));
+  assert.equal(c.needsHuman, true);
+});
+
+test('IA: petición a Claude (modelo, respaldo, formato JSON, información del negocio)', async () => {
+  const { store } = setup();
+  Object.assign(store.settings, { aiApiKey: 'k', aiKnowledge: 'Abrimos de 9 a 14.' });
+  const ai = new AI(store);
+  let params;
+  ai.client = { beta: { messages: { create: async (p) => { params = p; return { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"reply":"De 9 a 14 😊","handoff":false,"done":false}' }] }; } } } };
+  ai.clientKey = 'k';
+  const r = await ai.reply({ contact: { name: 'Ana', fields: {} }, messages: [{ dir: 'in', text: '¿horario?' }] });
+  assert.equal(r.reply, 'De 9 a 14 😊');
+  assert.equal(params.model, 'claude-opus-5-5');
+  assert.equal(params.fallbacks, 'default');
+  assert.equal(params.output_config.format.type, 'json_schema');
+  assert.match(params.system[0].text, /Abrimos de 9 a 14/);
+  assert.match(params.messages[0].content, /Ana: ¿horario\?/);
+
+  store.settings.aiModel = 'claude-haiku-5-5';
+  await ai.reply({ contact: { name: 'Ana', fields: {} }, messages: [] });
+  assert.equal(params.fallbacks, undefined, 'Haiku no lleva respaldo');
+
+  ai.client.beta.messages.create = async () => ({ stop_reason: 'refusal', content: [] });
+  assert.deepEqual(await ai.reply({ contact: { fields: {} }, messages: [] }), { reply: '', handoff: true, done: false, refused: true });
+});
