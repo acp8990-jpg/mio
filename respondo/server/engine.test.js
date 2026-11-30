@@ -256,3 +256,58 @@ test('plantillas: envío real a WhatsApp fuera de la ventana y difusión solo a 
     assert.ok(store.filter('messages', (m) => m.contactId === c.id && m.kind === 'template' && m.mid === 'wamid').length);
   } finally { globalThis.fetch = realFetch; }
 });
+
+// ---------- Planes ----------
+import { Plan, signCode, verifyCode, LIMITS } from './plan.js';
+
+test('plan: códigos firmados, caducidad y firma falsa', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const priv = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const code = signCode(priv, { name: 'Ana', days: 30 });
+  assert.equal(verifyCode(code, publicKey).n, 'Ana');
+  assert.equal(verifyCode(signCode(priv, { name: 'Leo', days: 0 }), publicKey).e, 0);
+  const other = crypto.generateKeyPairSync('ed25519');
+  assert.throws(() => verifyCode(signCode(other.privateKey.export({ type: 'pkcs8', format: 'pem' }), { name: 'X', days: 1 }), publicKey), /no es válido/);
+  const [data, sig] = code.slice(4).split('.');
+  const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(data, 'base64url')), e: 0 })).toString('base64url');
+  assert.throws(() => verifyCode(`RSP-${forged}.${sig}`, publicKey), /no es válido/);
+  assert.throws(() => verifyCode('hola', publicKey), /formato/);
+});
+
+test('plan Gratis: sin IA, máximo de automatizaciones y de contactos', async () => {
+  const env = aiSetup([{ reply: 'no debería llamarse', handoff: false, done: false }]);
+  const { store, engine, say, outs, calls } = env;
+  engine.plan = new Plan(store); // sin código → Gratis
+  assert.equal(engine.plan.info.id, 'free');
+
+  // Activas por antigüedad: comentario, palabra clave, Asistente IA (la bienvenida y la respuesta por defecto están apagadas)
+  // → la IA es la 3.ª y funciona como automatización, pero la IA está bloqueada: pasa a una persona sin llamar a Claude
+  await say('f1', { text: 'una pregunta cualquiera' });
+  assert.equal(calls.length, 0);
+  const c1 = store.find('contacts', (x) => x.externalId === 'f1');
+  assert.ok(store.filter('messages', (m) => m.contactId === c1.id && m.kind === 'system').some((m) => /Premium/.test(m.text)));
+
+  // Una 4.ª automatización activa no funciona en Gratis
+  const fl = store.all('flows')[0];
+  store.insert('triggers', { name: 'Cuarta', type: 'keyword', active: true, keywords: ['zapatos'], flowId: fl.id, channels: [], createdAt: Date.now() + 1000 });
+  const before = outs('f1').length;
+  engine.plan.store.update('contacts', c1.id, { paused: false });
+  await say('f1', { text: 'zapatos' });
+  assert.ok(!outs('f1').slice(before).some((m) => /guía gratis/.test(m.text || '')), 'la 4.ª no responde');
+
+  // Límite de contactos: el simulador no cuenta, así que convertimos el canal en uno real para la prueba
+  const sim = store.find('channels', (c) => c.type === 'sim');
+  sim.type = 'instagram'; sim.externalId = 'IGX';
+  for (let i = 0; i < LIMITS.free.contacts; i++) store.insert('contacts', { channelId: sim.id, externalId: 'x' + i, name: '', tags: [], fields: {}, subscribed: true });
+  await engine.handleEvent({ channelId: sim.id, from: { id: 'nuevo' }, kind: 'message', text: 'guia' });
+  const n = store.find('contacts', (x) => x.externalId === 'nuevo');
+  const msgs = store.filter('messages', (m) => m.contactId === n.id && m.dir === 'out');
+  assert.equal(msgs.length, 1);
+  assert.match(msgs[0].text, /superado los 500 contactos/);
+});
+
+test('plan Premium por variable del servidor', () => {
+  const { store } = setup();
+  process.env.RESPONDO_PLAN = 'premium';
+  try { assert.equal(new Plan(store).info.id, 'premium'); assert.ok(new Plan(store).can('ai')); } finally { delete process.env.RESPONDO_PLAN; }
+});

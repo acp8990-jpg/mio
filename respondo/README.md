@@ -167,6 +167,43 @@ Modelos: **Opus 5.5** (mejor calidad, por defecto), **Sonnet 5.5** o **Haiku 5.5
 suficiente para preguntas frecuentes). Si un modelo declina responder, Opus y Sonnet reintentan automáticamente en
 otro modelo; si aun así no hay respuesta, la conversación pasa a una persona.
 
+## Planes: Gratis y Premium (beta)
+
+| | Gratis | Premium |
+| --- | --- | --- |
+| Constructor de flujos, bandeja, comentarios, historias, enlaces, simulador | ✅ | ✅ |
+| Contactos a los que responde el bot (el simulador no cuenta) | 500 | Sin límite |
+| Automatizaciones activas | 3 | Sin límite |
+| Respuestas con IA | — | ✅ |
+| Plantillas de WhatsApp | — | ✅ |
+| Difusiones | — | ✅ |
+
+En Gratis, al pasar de 500 contactos los mensajes nuevos siguen llegando a la bandeja, pero el bot no responde a esas
+personas. Si hay más de 3 automatizaciones activas, funcionan las 3 más antiguas.
+
+**Tu propio servidor**: pon la variable `RESPONDO_PLAN=premium` y tendrás todo activado.
+
+**Códigos Premium para la beta** (los generas tú, en tu ordenador):
+
+1. Una sola vez, crea tus claves:
+
+   ```bash
+   npm run claves
+   ```
+
+   Guarda `keys/licencia-privada.pem` en un sitio seguro (no se sube a git: quien la tenga puede crear códigos).
+   Sube `server/license-public.pem` al repositorio y despliega: con ella cada servidor comprueba que el código es tuyo.
+2. Para cada persona de la beta, un código con su nombre y los días que dura (0 = sin caducidad):
+
+   ```bash
+   npm run codigo -- "Ana López" 90
+   ```
+
+3. La persona lo pega en **Canales y ajustes → Plan → Activar Premium**. Al caducar, su Respondo vuelve solo a Gratis.
+
+Cuando salga al mercado, Premium se cobrará con licencias de Lemon Squeezy (como Subti) por esta misma vía. Los costes de
+Meta (conversaciones de WhatsApp con plantilla) y de la IA los paga cada cuenta a Meta y a Anthropic directamente.
+
 ## Reglas de Meta que Respondo respeta
 
 - **Ventana de 24 h**: solo puedes escribir a alguien durante las 24 h siguientes a su último mensaje. La bandeja te
@@ -184,6 +221,8 @@ respondo/
   server/engine.js    motor: disparadores, recorrido de flujos, esperas, difusiones
   server/meta.js      envío y lectura de Messenger, Instagram y WhatsApp
   server/ai.js        respuestas con IA (Claude)
+  server/plan.js      planes Gratis / Premium y códigos firmados
+  scripts/licencias.js crear tus claves y los códigos Premium
   server/templates.js plantillas de WhatsApp (validar, rellenar variables)
   server/store.js     almacenamiento en JSON con escritura atómica
   server/seed.js      flujos de ejemplo

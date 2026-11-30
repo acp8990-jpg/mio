@@ -22,7 +22,7 @@ const ACTIONS = {
 const OPS = { eq: 'es igual a', neq: 'no es igual a', contains: 'contiene', set: 'tiene valor', unset: 'está vacío', gt: 'es mayor que', lt: 'es menor que' };
 const NODE_W = 260;
 
-export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSimulator, onExit }) {
+export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSimulator, onExit, isFree = () => false }) {
   let flow = null, stats = {}, triggers = [], flows = [], fields = [], templates = [];
   let sel = null; // { kind: 'node'|'edge', id | index }
   const view = { x: 0, y: 0, z: 1 };
@@ -41,7 +41,7 @@ export function openBuilder(flowId, { api, toast, modal, esc, confirmBox, openSi
     <div class="b-body">
       <div class="canvas-wrap" id="wrap">
         <div class="palette" id="palette"><div class="ttl">Añadir paso</div>
-          ${Object.entries(TYPES).map(([k, t]) => `<button data-add="${k}" title="${t.name}"><span class="ico" style="background:${t.color}">${t.ico}</span><span class="lbl">${t.name}</span></button>`).join('')}</div>
+          ${Object.entries(TYPES).map(([k, t]) => `<button data-add="${k}" title="${t.name}"><span class="ico" style="background:${t.color}">${t.ico}</span><span class="lbl">${t.name}</span>${isFree() && ['ai', 'template'].includes(k) ? '<span class="pro-tag">PRO</span>' : ''}</button>`).join('')}</div>
         <div class="zoombar"><button class="btn sm ghost icon" data-a="zout">−</button><span id="zl">100%</span><button class="btn sm ghost icon" data-a="zin">+</button><button class="btn sm ghost" data-a="fit">Encajar</button></div>
         <div class="canvas" id="canvas"></div>
       </div>

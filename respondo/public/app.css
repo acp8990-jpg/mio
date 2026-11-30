@@ -371,3 +371,13 @@ table.table { width: 100%; border-collapse: collapse; }
 .tpl-editor { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; }
 .tpl-editor > div:last-child { position: sticky; top: 0; align-self: start; }
 @media (max-width: 760px) { .tpl-editor { grid-template-columns: 1fr; } }
+
+/* ---------- Plan ---------- */
+.plan-badge { font-size: 10.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; border-radius: 99px; text-decoration: none; margin-left: auto; }
+.plan-badge.free { background: rgba(255,255,255,.1); color: #d6d3dd; }
+.card .plan-badge.free { background: var(--panel-2); color: var(--ink-2); border: 1px solid var(--line); }
+.plan-badge.pro { background: linear-gradient(90deg, #ff5b3a, #c13cff); color: #fff; }
+.pro-tag { margin-left: auto; font-size: 9.5px; font-weight: 800; letter-spacing: .05em; padding: 1px 6px; border-radius: 6px; background: linear-gradient(90deg, #ff5b3a, #c13cff); color: #fff; }
+.nav .count + .pro-tag { margin-left: 6px; }
+.meter { height: 8px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; margin-top: 4px; }
+.meter i { display: block; height: 100%; border-radius: 99px; }

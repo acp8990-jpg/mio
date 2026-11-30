@@ -10,7 +10,9 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node --test server/engine.test.js"
+    "test": "node --test server/engine.test.js",
+    "claves": "node scripts/licencias.js claves",
+    "codigo": "node scripts/licencias.js codigo"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0"

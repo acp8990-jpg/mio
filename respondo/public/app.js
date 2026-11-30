@@ -15,6 +15,7 @@ export async function api(method, path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { boot(); throw new Error('Sesión caducada'); }
+  if (res.status === 402) { premiumModal(data.error); throw Object.assign(new Error(data.error), { shown: true }); }
   if (!res.ok) throw new Error(data.error || 'Error ' + res.status);
   return data;
 }
@@ -26,7 +27,30 @@ export function toast(msg, bad = false) {
   $('#toasts').append(t);
   setTimeout(() => t.remove(), bad ? 5000 : 2600);
 }
-const tryOr = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, true); } };
+const tryOr = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { if (!e.shown) toast(e.message, true); } };
+
+// ---------- Plan ----------
+export let plan = { id: 'premium', limits: {}, usage: {} };
+export const isFree = () => plan.id !== 'premium';
+async function loadPlan() {
+  plan = await api('GET', '/plan').catch(() => plan);
+  const b = document.getElementById('planBadge');
+  if (b) { b.textContent = isFree() ? 'Gratis' : 'Premium'; b.className = 'plan-badge ' + (isFree() ? 'free' : 'pro'); }
+  document.querySelectorAll('[data-pro]').forEach((el) => el.classList.toggle('hidden', !isFree()));
+  return plan;
+}
+export function premiumModal(reason) {
+  const m = modal({
+    title: '✨ Función Premium',
+    body: `<p style="margin-top:0"><b>${esc(reason || 'Esta función es Premium')}</b></p>
+      <p>Premium incluye:</p>
+      <ul style="line-height:1.8;margin-top:0"><li>Respuestas con IA y sugerencias en la bandeja</li><li>Plantillas de WhatsApp</li><li>Difusiones</li><li>Contactos y automatizaciones sin límite</li></ul>
+      <p class="muted">Durante la beta, Premium se activa con un código que te da quien te invitó: pégalo en Canales y ajustes → Plan.</p>`,
+    foot: '<button class="btn" data-close>Ahora no</button><a class="btn primary" href="#/canales" data-close>Ir a mi plan</a>',
+  });
+  return m;
+}
+const proTag = (feature) => `<span class="pro-tag ${isFree() ? '' : 'hidden'}" data-pro title="Premium">PRO</span>`;
 
 export function modal({ title, body, foot = '', wide = false }) {
   const o = document.createElement('div');
@@ -176,8 +200,8 @@ const NAV = [
 function shell() {
   app.innerHTML = `<div class="shell">
     <nav class="side" id="side">
-      <div class="brand"><img src="icon.svg" alt="">Respondo</div>
-      ${NAV.map(([id, label, ico]) => `<a class="nav" href="#/${id}" data-nav="${id}">${I[ico]}<span>${label}</span>${id === 'bandeja' ? '<span class="count hidden" id="unreadCount"></span>' : ''}</a>`).join('')}
+      <div class="brand"><img src="icon.svg" alt="">Respondo<a href="#/canales" id="planBadge" class="plan-badge"></a></div>
+      ${NAV.map(([id, label, ico]) => `<a class="nav" href="#/${id}" data-nav="${id}">${I[ico]}<span>${label}</span>${id === 'bandeja' ? '<span class="count hidden" id="unreadCount"></span>' : ''}${['difusiones', 'plantillas'].includes(id) ? proTag() : ''}</a>`).join('')}
       <div class="spacer"></div>
       <button class="btn test-btn" id="simBtn">${I.play} Probar en el simulador</button>
       <a class="nav" href="#" id="logout">${I.logout}<span>Salir</span></a>
@@ -189,6 +213,7 @@ function shell() {
   $('#simBtn').onclick = () => openSimulator();
   $('#logout').onclick = async (e) => { e.preventDefault(); await api('POST', '/logout'); location.hash = ''; boot(); };
   refreshUnread();
+  loadPlan();
   onLive(() => refreshUnreadSoon());
 }
 let unreadTimer;
@@ -205,6 +230,7 @@ let cleanup = null;
 function route() {
   if (!$('#view')) return;
   cleanup?.(); cleanup = null;
+  document.querySelectorAll('.overlay').forEach((o) => o.remove()); // cambiar de página cierra las ventanas abiertas
   const [page = 'inicio', arg] = location.hash.replace(/^#\/?/, '').split('/');
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === page));
   const view = $('#view');
@@ -217,7 +243,7 @@ window.addEventListener('hashchange', route);
 
 // ---------- Inicio ----------
 async function pageHome(view) {
-  const [st, channels, triggers] = await Promise.all([api('GET', '/stats'), api('GET', '/channels'), api('GET', '/triggers')]);
+  const [st, channels, triggers] = await Promise.all([api('GET', '/stats'), api('GET', '/channels'), api('GET', '/triggers'), loadPlan()]);
   const settings = await api('GET', '/settings');
   const real = channels.filter((c) => c.type !== 'sim');
   const steps = [
@@ -229,6 +255,7 @@ async function pageHome(view) {
   view.innerHTML = `<div class="page">
     <div class="page-head"><div class="grow"><h1>Hola 👋</h1><div class="sub">Así va tu atención automática</div></div>
       <a class="btn primary" href="#/automatizaciones">${I.plus} Nueva automatización</a></div>
+    ${planBanner()}
     <div class="kpis">
       ${kpi('Contactos', st.contacts, `+${st.newContacts7d} en 7 días`)}
       ${kpi('Recibidos 24 h', st.messagesIn24h, 'mensajes y comentarios')}
@@ -272,7 +299,11 @@ function chart(daily) {
 async function pageTriggers(view) {
   const [triggers, flows] = await Promise.all([api('GET', '/triggers'), api('GET', '/flows')]);
   const flowName = Object.fromEntries(flows.map((f) => [f.id, f.name]));
+  await loadPlan();
+  const maxT = plan.limits.triggers;
+  const working = new Set(triggers.filter((t) => t.active).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).slice(0, maxT ?? Infinity).map((t) => t.id));
   view.innerHTML = `<div class="page">
+    ${maxT ? `<div class="banner ${triggers.filter((t) => t.active).length > maxT ? 'warn' : 'ok'}" style="border-radius:10px;margin-bottom:14px">Plan Gratis: ${triggers.filter((t) => t.active).length} de ${maxT} automatizaciones activas. <a href="#/canales">Premium</a> no tiene límite.</div>` : ''}
     <div class="page-head"><div class="grow"><h1>Automatizaciones</h1><div class="sub">Qué pasa cuando alguien te comenta, te escribe o responde a una historia</div></div>
       <button class="btn primary" id="newT">${I.plus} Nueva</button></div>
     <div class="card">${triggers.length ? `<ul class="list">${triggers.map((t) => `
@@ -280,6 +311,7 @@ async function pageTriggers(view) {
         <span class="trig-type">${TRIGGERS[t.type]?.ico || '⚡'}</span>
         <div class="grow"><div class="title">${esc(t.name)}</div>
           <div class="meta">${TRIGGERS[t.type]?.name || t.type}${t.keywords?.length ? ' · ' + t.keywords.map(esc).join(', ') : ''} → ${t.flowId ? esc(flowName[t.flowId] || 'flujo borrado') : '<span style="color:var(--bad)">sin flujo</span>'}</div></div>
+        ${t.active && !working.has(t.id) ? '<span class="badge bad" title="El plan Gratis solo usa las automatizaciones activas más antiguas">No funciona: límite Gratis</span>' : ''}
         <span class="badge" title="Veces que se ha activado">${t.runs || 0} usos</span>
         <label class="switch" data-stop title="Activar o pausar"><input type="checkbox" data-toggle="${t.id}" ${t.active ? 'checked' : ''}><span></span></label>
       </li>`).join('')}</ul>` : `<div class="empty"><h3>Sin automatizaciones</h3>Crea una para responder sola a comentarios o mensajes.<br><button class="btn primary" id="newT2">${I.plus} Crear la primera</button></div>`}</div></div>`;
@@ -399,7 +431,7 @@ async function editTrigger(t, done) {
 // ---------- Flujos ----------
 async function pageFlows(view, id) {
   if (id) {
-    const close = openBuilder(id, { api, toast, modal, esc, confirmBox, openSimulator, onExit: () => { location.hash = '#/flujos'; } });
+    const close = openBuilder(id, { api, toast, modal, esc, confirmBox, openSimulator, isFree, onExit: () => { location.hash = '#/flujos'; } });
     cleanup = close;
     return;
   }
@@ -721,11 +753,51 @@ async function editBroadcast(b) {
 }
 
 // ---------- Canales y ajustes ----------
+function planBanner() {
+  if (!isFree()) return '';
+  const max = plan.limits.contacts, used = plan.usage.contacts || 0;
+  if (used < max * 0.8) return '';
+  return `<div class="banner ${used >= max ? 'warn' : 'ok'}" style="border-radius:10px;margin-bottom:14px">${used >= max
+    ? `Has llegado a ${max} contactos del plan Gratis: el bot ya no responde a los nuevos.`
+    : `Llevas ${used} de ${max} contactos del plan Gratis.`} <a href="#/canales">Ver Premium</a></div>`;
+}
+
+async function drawPlanCard(el) {
+  await loadPlan();
+  const p = plan, free = isFree();
+  const bar = (used, max, label) => `<div style="margin-bottom:10px"><div class="row small"><span class="grow">${label}</span><b>${used}${max ? ' / ' + max : ''}</b></div>
+    ${max ? `<div class="meter"><i style="width:${Math.min(100, (used / max) * 100)}%;background:${used > max ? 'var(--bad)' : used >= max * 0.8 ? 'var(--warn)' : 'var(--ok)'}"></i></div>` : ''}</div>`;
+  const feat = (ok, label) => `<li>${ok ? '✅' : '🔒'} ${label}</li>`;
+  el.innerHTML = `<div class="card pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:12px"><h2 class="grow">Plan</h2><span class="plan-badge ${free ? 'free' : 'pro'}">${free ? 'Gratis' : 'Premium'}</span></div>
+    <div class="grid2"><div>
+      ${bar(p.usage.contacts, p.limits.contacts, 'Contactos (sin contar el simulador)')}
+      ${bar(p.usage.triggers, p.limits.triggers, 'Automatizaciones activas')}
+      ${p.source === 'code' ? `<p class="small muted">Código de <b>${esc(p.name)}</b>${p.expiresAt ? ` · caduca el ${new Date(p.expiresAt).toLocaleDateString()}` : ' · sin caducidad'}</p>` : ''}
+      ${p.source === 'server' ? '<p class="small muted">Premium en todo este servidor (variable RESPONDO_PLAN).</p>' : ''}
+      ${p.expired ? `<p class="small" style="color:var(--bad)">Tu código ya no vale: ${esc(p.expired)}. Has vuelto al plan Gratis.</p>` : ''}
+    </div><ul style="list-style:none;margin:0;padding:0;line-height:1.9">
+      ${feat(!free, 'Respuestas con IA')}${feat(!free, 'Plantillas de WhatsApp')}${feat(!free, 'Difusiones')}${feat(!free, 'Contactos y automatizaciones sin límite')}
+      ${feat(true, 'Constructor de flujos, bandeja, comentarios, historias y simulador')}</ul></div>
+    ${p.source === 'server' ? '' : p.source === 'code'
+      ? '<button class="btn sm" id="planRemove">Quitar código</button>'
+      : `<div class="row wrap" style="margin-top:6px"><input class="input grow" id="planCode" placeholder="Pega aquí tu código Premium (RSP-…)" style="max-width:520px" autocomplete="off"><button class="btn primary" id="planActivate">Activar Premium</button></div>
+         <div class="hint small muted" style="margin-top:6px">Durante la beta, los códigos los da quien te invitó.</div>`}</div>`;
+  el.querySelector('#planActivate')?.addEventListener('click', tryOr(async () => {
+    await api('POST', '/plan/code', { code: el.querySelector('#planCode').value.trim() });
+    toast('¡Premium activado!'); drawPlanCard(el);
+  }));
+  el.querySelector('#planRemove')?.addEventListener('click', tryOr(async () => {
+    if (!(await confirmBox('¿Quitar el código? Volverás al plan Gratis.', 'Quitar'))) return;
+    await api('DELETE', '/plan/code'); drawPlanCard(el);
+  }));
+}
+
 async function pageChannels(view) {
   const [channels, s] = await Promise.all([api('GET', '/channels'), api('GET', '/settings')]);
   view.innerHTML = `<div class="page">
     <div class="page-head"><div class="grow"><h1>Canales y ajustes</h1><div class="sub">Conecta tus cuentas y configura la app de Meta</div></div>
       <button class="btn" id="manual">${I.plus} Añadir a mano</button><button class="btn primary" id="import">${I.plug} Conectar con Facebook</button></div>
+    <div id="planCard"></div>
     <div class="card" style="margin-bottom:16px"><ul class="list">${channels.map((c) => `<li>
       <span class="avatar">${chIco(c.type)}</span>
       <div class="grow"><div class="title">${esc(c.name)}</div><div class="meta">${CH[c.type][1]}${c.type !== 'sim' ? ` · ID ${esc(c.externalId)} · token ${esc(c.accessToken)}${c.api === 'instagram' ? ' · API de Instagram' : ''}` : ' · para probar sin conectar nada'}</div></div>
@@ -780,6 +852,7 @@ async function pageChannels(view) {
     if (t.dataset.sub) { await api('POST', `/channels/${t.dataset.sub}/subscribe`); toast('Página suscrita'); }
     if (t.dataset.edit) channelForm(channels.find((c) => c.id === t.dataset.edit));
   }));
+  drawPlanCard($('#planCard', view));
   $('#manual', view).onclick = () => channelForm({ type: 'instagram', api: 'facebook' });
   $('#import', view).onclick = () => {
     const m = modal({

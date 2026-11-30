@@ -38,10 +38,11 @@ const VALIDATORS = {
 };
 
 export class Engine extends EventEmitter {
-  constructor(store, { ai = null } = {}) {
+  constructor(store, { ai = null, plan = null } = {}) {
     super();
     this.store = store;
     this.ai = ai;
+    this.plan = plan; // sin plan (tests), todo permitido
     this.locks = new Map();
   }
 
@@ -91,6 +92,15 @@ export class Engine extends EventEmitter {
     this.emit('message', contact);
 
     if (ev.kind === 'mention') return;
+
+    // Plan Gratis: por encima del límite de contactos, los mensajes llegan a la bandeja pero el bot no responde
+    if (this.plan && !this.plan.canServe(contact)) {
+      if (!contact.overLimit) {
+        s.update('contacts', contact.id, { overLimit: true });
+        this.#fail(contact, `Plan Gratis: has superado los ${this.plan.limits.contacts} contactos y el bot no responde a los nuevos. Pásate a Premium o atiéndelo tú.`);
+      }
+      return;
+    }
 
     // 1) Clic en un botón de un flujo
     if (ev.kind === 'postback' && ev.payload?.startsWith('n:')) {
@@ -171,7 +181,9 @@ export class Engine extends EventEmitter {
   }
 
   #pickTrigger(channel, contact, ev, isNew) {
-    const list = this.store.filter('triggers', (t) => t.active && (!t.channels?.length || t.channels.includes(channel.type) || channel.type === 'sim'));
+    let list = this.store.filter('triggers', (t) => t.active);
+    if (this.plan) list = this.plan.activeTriggers(list); // en Gratis solo cuentan las primeras automatizaciones
+    list = list.filter((t) => !t.channels?.length || t.channels.includes(channel.type) || channel.type === 'sim');
     const ofType = (type) => list.filter((t) => t.type === type);
     const text = ev.text || '';
     switch (ev.kind) {
@@ -232,6 +244,7 @@ export class Engine extends EventEmitter {
           let r;
           try {
             if (!this.ai) throw new Error('La IA no está disponible');
+            if (this.plan && !this.plan.can('ai')) throw new Error('Respuestas con IA es una función Premium');
             r = await this.ai.reply({ contact, messages: s.filter('messages', (m) => m.contactId === contact.id), instructions: d.instructions || '' });
           } catch (e) {
             this.#fail(contact, 'IA: ' + e.message);
@@ -258,7 +271,9 @@ export class Engine extends EventEmitter {
         case 'template': {
           // Solo WhatsApp (y el simulador); en Instagram o Messenger este paso se salta
           const ch = s.get('channels', contact.channelId);
-          if (d.template && (ch?.type === 'whatsapp' || ch?.type === 'sim')) {
+          if (d.template && (ch?.type === 'whatsapp' || ch?.type === 'sim') && this.plan && !this.plan.can('templates')) {
+            this.#fail(contact, 'Plantillas de WhatsApp es una función Premium: este paso no se ha enviado');
+          } else if (d.template && (ch?.type === 'whatsapp' || ch?.type === 'sim')) {
             await this.sendTemplate(contact, d.template, { ...ctx, flowId: flow.id, nodeId: node.id });
           }
           break;
@@ -441,6 +456,11 @@ export class Engine extends EventEmitter {
     const s = this.store;
     const b = s.get('broadcasts', id);
     if (!b || b.status === 'sending' || b.status === 'sent') return;
+    if (this.plan && !this.plan.can('broadcasts')) {
+      s.update('broadcasts', id, { status: 'draft', scheduledAt: null, error: 'Las difusiones son Premium' });
+      this.emit('broadcast', s.get('broadcasts', id));
+      return;
+    }
     s.update('broadcasts', id, { status: 'sending', startedAt: Date.now() });
     const stats = { sent: 0, skipped: 0, failed: 0 };
     const flow = b.flowId ? s.get('flows', b.flowId) : null;

@@ -9,6 +9,7 @@ import { Store, uid } from './store.js';
 import { Engine } from './engine.js';
 import { seed, seedAi } from './seed.js';
 import { AI, MODELS, DEFAULT_MODEL } from './ai.js';
+import { Plan, verifyCode } from './plan.js';
 import * as meta from './meta.js';
 import { buildTemplate } from './templates.js';
 
@@ -17,7 +18,8 @@ const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.PORT) || 3000;
 const store = new Store(path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'db.json'));
 const ai = new AI(store);
-const engine = new Engine(store, { ai });
+const plan = new Plan(store);
+const engine = new Engine(store, { ai, plan });
 
 const S = store.settings;
 S.secret ||= crypto.randomBytes(32).toString('hex');
@@ -188,12 +190,14 @@ for (const col of Object.keys(EDITABLE)) {
       row.nodes ||= [{ id: 'start', type: 'start', x: 60, y: 160, data: {} }];
       row.edges ||= [];
     }
-    if (col === 'triggers') row.runs = 0;
-    if (col === 'broadcasts') row.status = row.scheduledAt ? 'scheduled' : 'draft';
+    if (col === 'triggers') { row.runs = 0; if (row.active) checkTriggerLimit(); }
+    if (col === 'broadcasts') { plan.require('broadcasts'); row.status = row.scheduledAt ? 'scheduled' : 'draft'; }
     return store.insert(col, { name: 'Sin nombre', ...row });
   });
   route('PUT', `/api/${col}/:id`, ({ id }, body) => {
     const patch = pick(body, EDITABLE[col]);
+    if (col === 'triggers' && patch.active && !store.get(col, id)?.active) checkTriggerLimit();
+    if (col === 'broadcasts') plan.require('broadcasts');
     if (col === 'broadcasts') {
       const b = store.get(col, id);
       if (b && (b.status === 'sending' || b.status === 'sent')) throw Object.assign(new Error('Esta difusión ya se envió'), { status: 409 });
@@ -227,6 +231,7 @@ const audienceCount = (b) => {
 route('GET', '/api/broadcasts/:id/audience', ({ id }) => audienceCount(store.get('broadcasts', id)));
 route('POST', '/api/audience', (_, body) => audienceCount({ filter: body.filter || {}, template: body.template || null }));
 route('POST', '/api/broadcasts/:id/send', ({ id }) => {
+  plan.require('broadcasts');
   engine.sendBroadcast(id).catch((e) => console.error(e));
   return { ok: true };
 });
@@ -299,6 +304,7 @@ route('POST', '/api/contacts/:id/flow', async ({ id }, body) => {
 });
 // IA: redactar una respuesta para que la revise una persona, o probar la configuración
 route('POST', '/api/contacts/:id/suggest', async ({ id }) => {
+  plan.require('ai');
   const c = store.get('contacts', id);
   if (!c) throw Object.assign(new Error('No existe'), { status: 404 });
   const r = await ai.reply({ contact: c, messages: store.filter('messages', (m) => m.contactId === id), mode: 'draft' })
@@ -306,11 +312,29 @@ route('POST', '/api/contacts/:id/suggest', async ({ id }) => {
   return { text: r.reply, handoff: r.handoff };
 });
 route('POST', '/api/ai/test', async (_, body) => {
+  plan.require('ai');
   const contact = { name: 'Cliente de prueba', fields: {} };
   const r = await ai.reply({ contact, messages: [{ dir: 'in', text: String(body.text || 'Hola, ¿qué ofrecéis?').slice(0, 1000) }] })
     .catch((e) => { throw Object.assign(e, { status: 502 }); });
   return r;
 });
+// Plan
+function checkTriggerLimit() {
+  const max = plan.limits.triggers;
+  if (plan.usage().triggers >= max) throw Object.assign(new Error(`El plan Gratis permite ${max} automatizaciones activas. Pausa otra o pásate a Premium.`), { status: 402, premium: 'triggers' });
+}
+const planView = () => {
+  const lim = plan.limits;
+  return { ...plan.info, limits: { ...lim, contacts: Number.isFinite(lim.contacts) ? lim.contacts : null, triggers: Number.isFinite(lim.triggers) ? lim.triggers : null }, usage: plan.usage() };
+};
+route('GET', '/api/plan', () => planView());
+route('POST', '/api/plan/code', (_, body) => {
+  try { verifyCode(body.code); } catch (e) { throw Object.assign(e, { status: 400 }); }
+  S.licenseCode = String(body.code).trim();
+  store.save();
+  return planView();
+});
+route('DELETE', '/api/plan/code', () => { delete S.licenseCode; store.save(); return planView(); });
 route('GET', '/api/tags', () => [...new Set(store.all('contacts').flatMap((c) => c.tags))].sort());
 route('GET', '/api/fields', () => {
   const s = new Set(['email', 'phone']);
@@ -384,6 +408,7 @@ route('GET', '/api/channels/:id/templates', async ({ id }, _, q) => {
   return q.get('refresh') || !ch.templates ? refreshTemplates(ch) : ch.templates;
 });
 route('POST', '/api/channels/:id/templates', async ({ id }, body) => {
+  plan.require('templates');
   const ch = waChannel(id);
   let tpl;
   try { tpl = buildTemplate(body); } catch (e) { throw Object.assign(e, { status: 400 }); }
@@ -398,6 +423,7 @@ route('DELETE', '/api/channels/:id/templates/:name', async ({ id, name }) => {
   return { ok: true };
 });
 route('POST', '/api/contacts/:id/template', async ({ id }, body) => {
+  plan.require('templates');
   const c = store.get('contacts', id);
   if (!c) throw Object.assign(new Error('No existe'), { status: 404 });
   const t = body.template || {};
@@ -555,7 +581,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/privacidad') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(path.join(PUBLIC, 'privacidad.html'))); }
     return serveStatic(req, res, url);
   } catch (e) {
-    if (!res.headersSent) fail(res, e.status || (e instanceof SyntaxError ? 400 : 500), e.message);
+    if (!res.headersSent) json(res, e.status || (e instanceof SyntaxError ? 400 : 500), { error: e.message, ...(e.premium ? { premium: e.premium } : {}) });
     if (!e.status) console.error(e);
   }
 });
