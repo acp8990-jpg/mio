@@ -1,3 +1,5 @@
+> **Nuevo:** [Respondo](respondo/), automatización de mensajes y comentarios para Instagram, Facebook y WhatsApp (necesita servidor). Ver `respondo/README.md`.
+
 > **Nuevo:** [Subti](subti/), subtítulos animados automáticos (freemium). Ver `subti/README.md`.
 
 # TeleClip
