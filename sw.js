@@ -1,5 +1,5 @@
 // Service worker: guarda la app para que funcione sin conexión.
-const CACHE = 'teleclip-v11';
+const CACHE = 'teleclip-v12';
 const ASSETS = [
   './',
   'index.html',
@@ -7,6 +7,7 @@ const ASSETS = [
   'js/app.js',
   'js/storage.js',
   'js/export.js',
+  'js/audiomix.js',
   'js/camera.js',
   'js/grade.js',
   'js/voice.js',
