@@ -8,6 +8,8 @@ import { ADJUST_DEFAULTS, PRESETS } from './grade.js';
 import { tokenize, ScriptMatcher, SpeechFollower, LevelFollower, speechSupported } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
+/** Icono del sprite de index.html (+ etiqueta corta opcional, para las herramientas de la cámara). */
+const ICON = (name, label) => `<svg><use href="#i-${name}"/></svg>${label ? `<small>${label}</small>` : ''}`;
 const SETTINGS_KEY = 'teleclip.settings';
 
 const DEFAULTS = {
@@ -38,6 +40,7 @@ const DEFAULTS = {
   autoAdvance: true,
   autoStop: false,
   facing: 'user',
+  framing: 'auto', // auto (amplio con la frontal) | wide | fill
 };
 
 const state = {
@@ -255,7 +258,7 @@ $('projectDelete').addEventListener('click', async () => {
 
 function showView(name) {
   for (const v of ['script', 'record', 'clips']) $(`view-${v}`).hidden = v !== name;
-  $('tabs').hidden = name === 'record';
+  $('tabs').hidden = name !== 'script';
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   if (name === 'clips') editor.show();
   else editor.hide();
@@ -306,16 +309,18 @@ function applySettings() {
 
   const horizontal = s.orientation === 'horizontal';
   const ob = $('orientBtn');
-  const icon = document.createElement('span');
-  icon.className = `ar ${horizontal ? 'h' : 'v'}`;
-  ob.replaceChildren(icon, horizontal ? '16:9' : '9:16');
+  ob.innerHTML = ICON(horizontal ? 'ratio-h' : 'ratio-v', horizontal ? '16:9' : '9:16');
   $('view-record').classList.toggle('horizontal', horizontal);
   document.querySelectorAll('#orientToggle button').forEach((b) =>
     b.classList.toggle('active', b.dataset.orient === s.orientation),
   );
 
   const vm = voiceMode();
-  $('voiceBtn').textContent = { speech: '🎙 Voz', level: '🎙 Al hablar', off: '⏩ Fijo' }[vm];
+  $('voiceBtn').innerHTML = { speech: ICON('mic', 'Voz'), level: ICON('mic', 'Al hablar'), off: ICON('speed', 'Fijo') }[vm];
+  const fr = framing();
+  $('framingLabel').textContent = s.framing === 'auto' ? `Auto · ${fr === 'wide' ? 'amplio' : 'lleno'}` : fr === 'wide' ? 'Amplio' : 'Llenar';
+  $('framingBtn').classList.toggle('on', fr === 'wide');
+  document.querySelectorAll('#framingToggle button').forEach((b) => b.classList.toggle('active', b.dataset.framing === s.framing));
   $('voiceBtn').classList.toggle('on', vm !== 'off');
   $('voiceMode').value = vm;
   $('voiceLangField').hidden = vm !== 'speech';
@@ -379,6 +384,25 @@ bindSelect('fps', 'fps', { numeric: true, onChange: reopenCamera });
 bindSelect('bitrateLevel', 'bitrateLevel');
 bindSelect('voiceLang', 'voiceLang');
 bindSelect('voiceMode', 'voiceMode', { onChange: restartVoiceIfActive });
+
+/** Encuadre efectivo: «auto» es amplio con la cámara frontal (como su modo foto) y lleno con la trasera. */
+function framing() {
+  const f = state.settings.framing || 'auto';
+  return f === 'auto' ? (state.settings.facing === 'user' ? 'wide' : 'fill') : f;
+}
+function setFraming(f) {
+  if (state.recording || state.settings.framing === f) return;
+  setSetting('framing', f);
+  reopenCamera();
+}
+document.querySelectorAll('#framingToggle button').forEach((b) =>
+  b.addEventListener('click', () => setFraming(b.dataset.framing)),
+);
+$('framingBtn').addEventListener('click', () => {
+  const next = framing() === 'wide' ? 'fill' : 'wide';
+  setFraming(next);
+  toast(next === 'wide' ? 'Encuadre amplio: todo lo que ve la cámara' : 'Encuadre lleno: ocupa toda la pantalla');
+});
 
 function setOrientation(o) {
   if (state.recording || state.settings.orientation === o) return;
@@ -812,6 +836,7 @@ async function openCameraNow() {
       orientation: s.orientation,
       quality: s.quality,
       fps: s.fps,
+      framing: framing(),
       audio: {
         noiseSuppression: s.noiseSuppression,
         echoCancellation: s.echoCancellation,
@@ -1157,7 +1182,7 @@ function stopFollowing() {
   setScrolling(false);
   $('voiceBadge').hidden = true;
   $('pausedBadge').hidden = true;
-  $('rehearse').textContent = '▶';
+  $('rehearse').innerHTML = ICON('play');
 }
 
 function restartVoiceIfActive() {
@@ -1197,7 +1222,7 @@ $('rehearse').addEventListener('click', () => {
   level.prime();
   if (state.readPos >= state.spans.length) renderPrompterText(state.segments[state.current] ?? '');
   startFollowing();
-  $('rehearse').textContent = '⏸';
+  $('rehearse').innerHTML = ICON('pause');
 });
 
 $('prevSeg').addEventListener('click', () => {
@@ -1372,6 +1397,13 @@ $('recBack').addEventListener('click', () => {
   closeRecorder();
   showView('script');
 });
+$('recToEdit').addEventListener('click', () => {
+  if (state.recording) return;
+  closeRecorder();
+  showView('clips');
+});
+$('edBack').addEventListener('click', () => showView('script'));
+$('edExportTop').addEventListener('click', () => document.querySelector('.ed-tabs button[data-etab="export"]')?.click());
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && state.recording) stopRecording();

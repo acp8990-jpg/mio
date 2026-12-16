@@ -64,7 +64,11 @@ export class Camera {
 
   /**
    * @param {{facing:string, orientation:'vertical'|'horizontal', quality:number, fps:number,
+   *          framing?:'fill'|'wide',
    *          audio:{noiseSuppression:boolean, echoCancellation:boolean, autoGainControl:boolean}}} opts
+   * framing 'fill': la imagen llena el formato (se recorta lo que sobra).
+   * framing 'wide': se pide a la cámara su imagen completa (4:3, como su modo foto) sin recortes del
+   * navegador, y se muestra entera con bandas desenfocadas: el ángulo amplio de la cámara del móvil.
    */
   async open(opts) {
     this.close();
@@ -72,15 +76,28 @@ export class Camera {
     this.canvas.width = width;
     this.canvas.height = height;
     this.fps = opts.fps;
-    // Pedimos a la cámara la resolución y orientación de salida; si entrega otra proporción,
-    // el compositor recorta el centro (sin deformar).
-    const video = {
-      facingMode: opts.facing,
-      width: { ideal: width },
-      height: { ideal: height },
-      aspectRatio: { ideal: width / height },
-      frameRate: { ideal: opts.fps },
-    };
+    const wide = opts.framing === 'wide';
+    this.grader.fit = wide;
+    const vertical = height > width;
+    const long = Math.max(width, height);
+    // «Llenar»: pedimos la resolución y orientación de salida; si llega otra proporción se recorta el centro.
+    // «Ver todo»: pedimos el sensor completo (4:3) y sin que el navegador recorte ni amplíe (resizeMode).
+    const video = wide
+      ? {
+          facingMode: opts.facing,
+          width: { ideal: vertical ? Math.round((long * 3) / 4) : long },
+          height: { ideal: vertical ? long : Math.round((long * 3) / 4) },
+          aspectRatio: { ideal: vertical ? 3 / 4 : 4 / 3 },
+          resizeMode: { ideal: 'none' },
+          frameRate: { ideal: opts.fps },
+        }
+      : {
+          facingMode: opts.facing,
+          width: { ideal: width },
+          height: { ideal: height },
+          aspectRatio: { ideal: width / height },
+          frameRate: { ideal: opts.fps },
+        };
     const audio = {
       noiseSuppression: opts.audio.noiseSuppression,
       echoCancellation: opts.audio.echoCancellation,
@@ -91,6 +108,14 @@ export class Camera {
     this.stream = await navigator.mediaDevices.getUserMedia({ video, audio });
     this.video.srcObject = this.stream;
     await this.video.play().catch(() => {});
+    // Sin zoom digital de partida: el ángulo más amplio que permita la cámara.
+    try {
+      const z = this.videoTrack?.getCapabilities?.().zoom;
+      const cur = this.videoTrack?.getSettings?.().zoom;
+      if (z && typeof z.min === 'number' && cur != null && cur > z.min) await this.#apply({ zoom: z.min });
+    } catch {
+      /* sin control de zoom */
+    }
     await this.focusAuto();
     this.running = true;
     this.#loop();
@@ -218,7 +243,14 @@ export class Camera {
     const f = this.focusSupport();
     const vid = this.video;
     if (!f.modes.length) return 'unsupported';
-    const [cx, cy, cw, ch] = coverCrop(vid.videoWidth, vid.videoHeight, this.canvas.width, this.canvas.height);
+    let [cx, cy, cw, ch] = coverCrop(vid.videoWidth, vid.videoHeight, this.canvas.width, this.canvas.height);
+    const fr = this.grader.fitRect;
+    if (fr) {
+      // encuadre «ver todo»: el punto tocado dentro de la imagen completa
+      u = (u - fr[0]) / fr[2];
+      v = (v - fr[1]) / fr[3];
+      [cx, cy, cw, ch] = [0, 0, 1, 1];
+    }
     const point = { x: Math.min(1, Math.max(0, cx + u * cw)), y: Math.min(1, Math.max(0, cy + v * ch)) };
     const c = {};
     if (f.point) c.pointsOfInterest = [point];

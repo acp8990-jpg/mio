@@ -65,11 +65,25 @@ uniform float uBgMode; // 1 desenfoque, 2 color, 3 imagen
 uniform vec3 uBgColor;
 uniform vec4 uBgCrop;
 uniform vec2 uMaskTexel;
+uniform vec4 uFit; // encuadre «ver todo»: rectángulo de la imagen en la salida (z = 0: desactivado)
+vec2 U; // coordenada de la cámara para este píxel
 
-vec3 px(vec2 o) { return texture2D(uTex, vUv + o * uTexel).rgb; }
+vec3 px(vec2 o) { return texture2D(uTex, U + o * uTexel).rgb; }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 void main() {
+  U = vUv;
+  if (uFit.z > 0.0) {
+    vec2 q = (vOut - uFit.xy) / uFit.zw;
+    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) {
+      // Bandas: la misma imagen ampliada, desenfocada y algo más oscura (como en las apps de vídeo).
+      vec4 bb = texture2D(uBlurTex, vUv);
+      vec3 f = bb.a > 0.02 ? bb.rgb / bb.a : texture2D(uTex, vUv).rgb;
+      gl_FragColor = vec4(f * 0.6, 1.0);
+      return;
+    }
+    U = q;
+  }
   vec3 c = px(vec2(0.0));
 
   if (uSharp > 0.0 || uSmooth > 0.0) {
@@ -92,14 +106,14 @@ void main() {
     // Fondo sustituido detrás de la persona. La máscara de MediaPipe es pequeña: se suaviza con 5 muestras
     // y una transición amplia para que el borde del pelo y los hombros no quede recortado.
     vec2 mt = uMaskTexel * 1.25;
-    float mr = texture2D(uMask, vUv).r * 0.36
-      + (texture2D(uMask, vUv + vec2(mt.x, 0.0)).r + texture2D(uMask, vUv - vec2(mt.x, 0.0)).r
-      + texture2D(uMask, vUv + vec2(0.0, mt.y)).r + texture2D(uMask, vUv - vec2(0.0, mt.y)).r) * 0.16;
+    float mr = texture2D(uMask, U).r * 0.36
+      + (texture2D(uMask, U + vec2(mt.x, 0.0)).r + texture2D(uMask, U - vec2(mt.x, 0.0)).r
+      + texture2D(uMask, U + vec2(0.0, mt.y)).r + texture2D(uMask, U - vec2(0.0, mt.y)).r) * 0.16;
     float m = smoothstep(0.18, 0.82, mr);
     vec3 bg;
     if (uBgMode < 1.5) {
       // Desenfoque «sin halo»: el fondo se desenfocó sin la persona (alfa = cuánto fondo hubo en cada zona).
-      vec4 bb = texture2D(uBlurTex, vUv);
+      vec4 bb = texture2D(uBlurTex, U);
       bg = bb.a > 0.02 ? bb.rgb / bb.a : c;
     }
     else if (uBgMode < 2.5) bg = uBgColor;
@@ -259,7 +273,7 @@ export class Grader {
     gl.useProgram(this.main.prog);
     this.u = {};
     for (const n of ['uCrop', 'uTexel', 'uExposure', 'uBrightness', 'uContrast', 'uSaturation', 'uVibrance',
-      'uTemp', 'uTint', 'uHigh', 'uShadow', 'uSharp', 'uSmooth', 'uVignette', 'uBg', 'uTex', 'uBlurTex', 'uMask', 'uBgImage', 'uBgMode', 'uBgColor', 'uBgCrop', 'uMaskTexel']) {
+      'uTemp', 'uTint', 'uHigh', 'uShadow', 'uSharp', 'uSmooth', 'uVignette', 'uBg', 'uTex', 'uBlurTex', 'uMask', 'uBgImage', 'uBgMode', 'uBgColor', 'uBgCrop', 'uMaskTexel', 'uFit']) {
       this.u[n] = gl.getUniformLocation(this.main.prog, n);
     }
     gl.uniform1i(this.u.uTex, 0);
@@ -419,6 +433,19 @@ export class Grader {
       }
       if (mode === 'blur') blurTex = this.#blurBackground(srcW, srcH, bg.blur, true);
     }
+    // Encuadre «ver todo»: rectángulo de la imagen completa dentro de la salida (sin recortar)
+    let fit = null;
+    if (this.fit) {
+      const sa = srcW / srcH;
+      const oa = W / H;
+      const fw = Math.min(1, sa / oa);
+      const fh = Math.min(1, oa / sa);
+      if (fw < 0.995 || fh < 0.995) {
+        fit = [(1 - fw) / 2, (1 - fh) / 2, fw, fh];
+        if (!blurTex) blurTex = this.#blurBackground(srcW, srcH, 0.85, false);
+      }
+    }
+    this.fitRect = fit;
 
     gl.useProgram(this.main.prog);
     gl.activeTexture(gl.TEXTURE0);
@@ -441,6 +468,8 @@ export class Grader {
       gl.uniform2f(u.uMaskTexel, 1 / Math.max(1, mask.width), 1 / Math.max(1, mask.height));
     }
     gl.uniform4f(u.uCrop, cx, cy, cw, ch);
+    if (fit) gl.uniform4f(u.uFit, fit[0], fit[1], fit[2], fit[3]);
+    else gl.uniform4f(u.uFit, 0, 0, 0, 0);
     gl.uniform2f(u.uTexel, 1 / srcW, 1 / srcH);
     gl.uniform1f(u.uExposure, a.exposure);
     gl.uniform1f(u.uBrightness, a.brightness);
