@@ -11,7 +11,7 @@ const EMOJIS = ['🔥', '👉', '✅', '❌', '💡', '⭐', '😂', '😍', '�
 export function createEditor(app) {
   const preview = new Preview($('edCanvas'), {
     onTime: (t) => syncTransport(t),
-    onEnd: () => ($('edPlay').textContent = '▶'),
+    onEnd: () => ($('edPlay').innerHTML = '<svg><use href="#i-play"/></svg>'),
   });
   let edit = withDefaults();
   let timeline = { clips: [], pieces: [], duration: 0 };
@@ -111,16 +111,16 @@ export function createEditor(app) {
   $('edPlay').addEventListener('click', () => {
     if (preview.playing) {
       preview.pause();
-      $('edPlay').textContent = '▶';
+      $('edPlay').innerHTML = '<svg><use href="#i-play"/></svg>';
     } else {
       preview.play();
-      $('edPlay').textContent = '⏸';
+      $('edPlay').innerHTML = '<svg><use href="#i-pause"/></svg>';
     }
   });
   $('edSeek').addEventListener('input', () => {
     seeking = true;
     preview.pause();
-    $('edPlay').textContent = '▶';
+    $('edPlay').innerHTML = '<svg><use href="#i-play"/></svg>';
     preview.seek((Number($('edSeek').value) / 1000) * timeline.duration);
   });
   $('edSeek').addEventListener('change', () => (seeking = false));
@@ -693,7 +693,7 @@ export function createEditor(app) {
   $('exportBtn').addEventListener('click', async () => {
     if (!timeline.pieces.length) return;
     preview.pause();
-    $('edPlay').textContent = '▶';
+    $('edPlay').innerHTML = '<svg><use href="#i-play"/></svg>';
     const bar = $('exportProgress');
     const status = $('exportStatus');
     $('exportBtn').disabled = true;
@@ -779,7 +779,7 @@ export function createEditor(app) {
     hide() {
       visible = false;
       preview.pause();
-      $('edPlay').textContent = '▶';
+      $('edPlay').innerHTML = '<svg><use href="#i-play"/></svg>';
     },
     /** Algo cambió fuera (nueva toma, guion, proyecto). */
     refresh() {

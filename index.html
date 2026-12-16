@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>TeleClip</title>
   <meta name="description" content="Teleprompter sin límite de caracteres que graba clip a clip y une los clips en el móvil.">
-  <meta name="theme-color" content="#0e0f13">
+  <meta name="theme-color" content="#000000">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,16 +17,42 @@
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.3" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.3" fill="currentColor"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5v14M18 6l-8 6 8 6z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 5v14M6 6l8 6-8 6z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-flip" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-speed" viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0M12 16l4-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-ratio-v" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-ratio-h" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6z M14 3v5h5 M9 13h7M9 17h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="7" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="17" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 8.5L20 19M8.5 15.5L20 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="6.5" width="13" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 10.5l5-3v9l-5-3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6V4.5h14V6M12 4.5V20M9 20h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-cc" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10.5 10.2a2.3 2.3 0 1 0 0 3.6M17 10.2a2.3 2.3 0 1 0 0 3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-fx" viewBox="0 0 24 24"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" fill="currentColor"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="16" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-sticker" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-8-8h8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 10h.01M15 10h.01M8.5 14.5a4.5 4.5 0 0 0 7 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="18.5" cy="12" r="1.8" fill="currentColor"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-frame" viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
   <!-- 1. GUION -->
   <main id="view-script" class="view">
-    <header class="bar">
-      <h1>TeleClip</h1>
-      <span id="charCount" class="muted"></span>
+    <header class="bar top-bar">
+      <h1 class="brand"><span class="brand-mark"><svg><use href="#i-camera"/></svg></span>TeleClip</h1>
+      <div class="project-row">
+        <select id="projectSel" aria-label="Proyecto"></select>
+        <button id="projectMenu" class="round" type="button" aria-label="Opciones del proyecto"><svg><use href="#i-dots"/></svg></button>
+      </div>
     </header>
-    <div class="row project-row">
-      <select id="projectSel" aria-label="Proyecto"></select>
-      <button id="projectMenu" class="ghost" type="button" aria-label="Opciones del proyecto">⋯</button>
-    </div>
     <div id="projectActions" class="row wrap" hidden>
       <button id="projectNew" class="ghost" type="button">+ Nuevo vídeo</button>
       <button id="projectRename" class="ghost" type="button">Renombrar</button>
@@ -34,11 +60,17 @@
       <button id="projectDelete" class="ghost danger" type="button">Borrar</button>
     </div>
 
-    <textarea id="script" spellcheck="true" placeholder="Pega o escribe tu guion. Sin límite de caracteres.
+    <div class="script-card">
+      <div class="card-head">
+        <span class="card-title"><svg><use href="#i-doc"/></svg>Guion</span>
+        <span id="charCount" class="muted"></span>
+      </div>
+      <textarea id="script" spellcheck="true" placeholder="Pega o escribe tu guion. Sin límite de caracteres.
 
 Deja una línea en blanco entre párrafos: cada párrafo será un clip."></textarea>
+    </div>
 
-    <div class="row wrap">
+    <div class="row wrap tools-row">
       <label class="field">
         <span>Dividir en clips por</span>
         <select id="splitMode">
@@ -48,7 +80,7 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
           <option value="none">Todo en un solo clip</option>
         </select>
       </label>
-      <button id="importBtn" class="ghost" type="button">Importar .txt</button>
+      <button id="importBtn" class="ghost" type="button"><svg><use href="#i-file"/></svg>Importar .txt</button>
       <input id="importFile" type="file" accept=".txt,.md,text/plain" hidden>
     </div>
 
@@ -56,7 +88,7 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
     <ol id="segPreview" class="seg-preview"></ol>
 
     <div class="sticky-actions">
-      <button id="goRecord" class="primary big" type="button">● Grabar</button>
+      <button id="goRecord" class="cta" type="button"><svg><use href="#i-camera"/></svg>Grabar con teleprompter</button>
     </div>
   </main>
 
@@ -76,14 +108,20 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
     </div>
 
     <div class="rec-top">
-      <button id="recBack" class="icon" type="button" aria-label="Volver">‹</button>
-      <button id="orientBtn" class="icon pill" type="button" aria-label="Orientación"></button>
+      <button id="recBack" class="icon" type="button" aria-label="Volver"><svg><use href="#i-back"/></svg></button>
       <div class="rec-info">
         <div id="segLabel" class="seg-label"></div>
         <div id="recTimer" class="rec-timer" hidden>00:00</div>
       </div>
-      <button id="voiceBtn" class="icon pill" type="button" aria-label="Seguir la voz"></button>
-      <button id="openSettings" class="icon" type="button" aria-label="Ajustes">⚙</button>
+      <span class="rec-top-spacer"></span>
+    </div>
+
+    <div class="rec-side" aria-label="Herramientas de cámara">
+      <button id="flipCam" class="tool" type="button" aria-label="Cambiar cámara"><svg><use href="#i-flip"/></svg><small>Girar</small></button>
+      <button id="orientBtn" class="tool" type="button" aria-label="Formato"></button>
+      <button id="framingBtn" class="tool" type="button" aria-label="Encuadre"><svg><use href="#i-frame"/></svg><small id="framingLabel">Amplio</small></button>
+      <button id="voiceBtn" class="tool" type="button" aria-label="Seguir la voz"></button>
+      <button id="openSettings" class="tool" type="button" aria-label="Ajustes"><svg><use href="#i-gear"/></svg><small>Ajustes</small></button>
     </div>
 
     <div id="focusRing" class="focus-ring" hidden></div>
@@ -93,11 +131,11 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
     <div id="rotateHint" class="rotate-hint" hidden>Gira el móvil para grabar en horizontal con toda la calidad</div>
 
     <div class="rec-bottom">
-      <button id="prevSeg" class="icon" type="button" aria-label="Clip anterior">⏮</button>
-      <button id="rehearse" class="icon" type="button" aria-label="Ensayar sin grabar">▶</button>
+      <div class="rec-col"><button id="rehearse" class="icon" type="button" aria-label="Ensayar sin grabar"><svg><use href="#i-play"/></svg></button><small>Ensayar</small></div>
+      <div class="rec-col"><button id="prevSeg" class="icon" type="button" aria-label="Clip anterior"><svg><use href="#i-prev"/></svg></button><small>Anterior</small></div>
       <button id="recBtn" class="rec-btn" type="button" aria-label="Grabar"><span></span></button>
-      <button id="flipCam" class="icon" type="button" aria-label="Cambiar cámara">⟲</button>
-      <button id="nextSeg" class="icon" type="button" aria-label="Clip siguiente">⏭</button>
+      <div class="rec-col"><button id="nextSeg" class="icon" type="button" aria-label="Clip siguiente"><svg><use href="#i-next"/></svg></button><small>Siguiente</small></div>
+      <div class="rec-col"><button id="recToEdit" class="icon" type="button" aria-label="Ir a editar"><svg><use href="#i-cut"/></svg></button><small>Editar</small></div>
     </div>
 
     <section id="settings" class="sheet" hidden>
@@ -108,7 +146,7 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
           <button type="button" data-tab="image">Imagen</button>
           <button type="button" data-tab="rec">Grabación</button>
         </div>
-        <button id="closeSettings" class="ghost" type="button">Listo</button>
+        <button id="closeSettings" class="done-btn" type="button">Listo</button>
       </div>
 
       <div class="tab-panel" data-panel="text">
@@ -196,6 +234,13 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
             <button type="button" data-orient="vertical"><span class="ar v"></span> Vertical 9:16</button>
             <button type="button" data-orient="horizontal"><span class="ar h"></span> Horizontal 16:9</button>
           </div></div>
+        <div class="field"><span>Encuadre</span>
+          <div class="seg-toggle three" id="framingToggle">
+            <button type="button" data-framing="auto">Automático</button>
+            <button type="button" data-framing="wide">Amplio</button>
+            <button type="button" data-framing="fill">Llenar</button>
+          </div></div>
+        <p class="muted small">«Amplio» muestra todo lo que ve la cámara, como su modo foto, con bandas desenfocadas arriba y abajo. «Llenar» ocupa toda la pantalla recortando los lados. «Automático»: amplio con la cámara frontal.</p>
         <label class="field"><span>Resolución de grabación</span>
           <select id="quality">
             <option value="720">720p (HD)</option>
@@ -224,9 +269,10 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
 
   <!-- 3. EDITOR -->
   <main id="view-clips" class="view editor" hidden>
-    <header class="bar">
-      <h1>Editar</h1>
-      <span id="edDuration" class="muted"></span>
+    <header class="bar ed-bar">
+      <button id="edBack" class="round" type="button" aria-label="Volver al guion"><svg><use href="#i-back"/></svg></button>
+      <div class="ed-title"><h1>Editar</h1><span id="edDuration" class="muted"></span></div>
+      <button id="edExportTop" class="cta small-cta" type="button"><svg><use href="#i-export"/></svg>Exportar</button>
     </header>
 
     <div class="ed-stage">
@@ -235,19 +281,12 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
       <div id="edBusy" class="ed-busy" hidden></div>
     </div>
     <div class="ed-transport">
-      <button id="edPlay" class="icon-btn" type="button" aria-label="Reproducir">▶</button>
+      <button id="edPlay" class="icon-btn" type="button" aria-label="Reproducir"><svg><use href="#i-play"/></svg></button>
       <input id="edSeek" type="range" min="0" max="1000" step="1" value="0" aria-label="Posición">
       <span id="edTime" class="muted mono">00:00 / 00:00</span>
     </div>
 
-    <div class="ed-tabs" role="tablist">
-      <button type="button" data-etab="clips" class="active">Clips</button>
-      <button type="button" data-etab="subs">Subtítulos</button>
-      <button type="button" data-etab="fx">Efectos</button>
-      <button type="button" data-etab="audio">Audio</button>
-      <button type="button" data-etab="items">Elementos</button>
-      <button type="button" data-etab="export">Exportar</button>
-    </div>
+    <div class="ed-panels">
 
     <section class="ed-panel" data-epanel="clips">
       <label class="check"><input id="edAutoTrim" type="checkbox"> Recortar solo el principio y el final de cada clip</label>
@@ -394,11 +433,21 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
         </div>
       </div>
     </section>
+    </div>
+
+    <div class="ed-tabs" role="tablist">
+      <button type="button" data-etab="clips" class="active"><svg><use href="#i-cut"/></svg><span>Clips</span></button>
+      <button type="button" data-etab="subs"><svg><use href="#i-cc"/></svg><span>Subtítulos</span></button>
+      <button type="button" data-etab="fx"><svg><use href="#i-fx"/></svg><span>Efectos</span></button>
+      <button type="button" data-etab="audio"><svg><use href="#i-music"/></svg><span>Audio</span></button>
+      <button type="button" data-etab="items"><svg><use href="#i-sticker"/></svg><span>Elementos</span></button>
+      <button type="button" data-etab="export"><svg><use href="#i-export"/></svg><span>Exportar</span></button>
+    </div>
   </main>
 
   <nav id="tabs" class="tabs">
-    <button data-view="script" class="active" type="button">Guion</button>
-    <button data-view="clips" type="button">Editar <span id="clipBadge" class="badge" hidden></span></button>
+    <button data-view="script" class="active" type="button"><svg><use href="#i-doc"/></svg><span>Guion</span></button>
+    <button data-view="clips" type="button"><svg><use href="#i-cut"/></svg><span>Editar</span><span id="clipBadge" class="badge" hidden></span></button>
   </nav>
 
   <div id="toast" class="toast" role="status" hidden></div>

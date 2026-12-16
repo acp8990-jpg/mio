@@ -5,6 +5,21 @@
 Teleprompter **sin límite de caracteres** que **graba clip a clip** y une los clips en el propio móvil.
 Es una app web instalable (PWA): funciona en Android y iPhone, sin servidores. Los vídeos no salen de tu dispositivo.
 
+## Interfaz
+
+Oscura, al estilo de los editores de vídeo móviles: la cámara a pantalla completa con las herramientas en una
+columna a la derecha (Girar, Formato, Encuadre, Voz, Ajustes) y los botones de grabación abajo (Ensayar, Anterior,
+Grabar, Siguiente, Editar). El editor ocupa toda la pantalla: vista previa arriba, panel de la herramienta elegida
+y una barra de herramientas abajo (Clips, Subtítulos, Efectos, Audio, Elementos, Exportar), con «Exportar» también
+arriba a la derecha.
+
+**Encuadre de la cámara** (botón «Encuadre» o ⚙ → Grabación):
+- **Amplio**: pide a la cámara su imagen completa (4:3, como su modo foto) sin recortes ni zoom del navegador y la
+  muestra entera, con bandas desenfocadas arriba y abajo. Es el ángulo amplio de la cámara del móvil.
+- **Llenar**: la imagen ocupa todo el formato recortando los lados.
+- **Automático** (por defecto): amplio con la cámara frontal y lleno con la trasera.
+Además, al abrir la cámara se pone el zoom al mínimo que permita.
+
 ## Cómo se usa
 
 1. **Guion**: pega o escribe el texto (o importa un `.txt`). Elige cómo dividirlo en clips:
