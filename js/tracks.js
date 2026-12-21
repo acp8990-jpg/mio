@@ -54,7 +54,9 @@ class Thumbs {
       const times = [];
       for (let t = 0; t < src.analysis.duration; t += e.step) times.push(Math.min(t + 0.05, src.analysis.duration - 0.02));
       try {
-        await thumbsFor(src, times, 96, async (i, cv) => {
+        // Con la copia ligera, si ya existe, salen mucho antes.
+        const from = src.light ? { ...src, blob: src.light, analysis: { ...src.analysis, t0: 0 } } : src;
+        await thumbsFor(from, times, 120, async (i, cv) => {
           while (this.busy()) await new Promise((r) => setTimeout(r, 300));
           const c = document.createElement('canvas');
           c.width = cv.width;
@@ -79,7 +81,7 @@ class Thumbs {
 export class Tracks {
   constructor(canvas, cb) {
     this.cv = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: false });
     this.cb = cb;
     this.t = 0;
     this.pps = 60;

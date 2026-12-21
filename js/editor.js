@@ -12,6 +12,7 @@ import { Tracks } from './tracks.js';
 import {
   LOOKS, ANIMS_IN, ANIMS_LOOP, TRANSITIONS, FONT_LABELS, fontFor, loadFonts, layerSize, layersAt, isVisual, baseScale, Fx,
 } from './render.js';
+import { Proxies } from './proxies.js';
 import { icon, h } from './icons.js';
 import { SFX, makeSfx } from './sfx.js';
 import { putTake, putAsset, deleteAsset, assetsFor, uid } from './storage.js';
@@ -90,6 +91,20 @@ export function createEditor(app) {
     },
   });
 
+  player.thumb = (src, t) => tracks.thumbs.at(src, t);
+
+  // Copias ligeras de los vídeos pesados, para que editar vaya fluido. La exportación usa siempre el original.
+  const lightId = (id) => `px:${id}`;
+  const proxies = new Proxies({
+    hold: () => player.playing || !!exporting || !!tracks.g || tracks.thumbs.running || !$('edBusy').hidden,
+    onReady: async (src, blob) => {
+      if (sources.get(src.id) !== src) return;
+      src.light = blob;
+      player.sourceChanged(src.id);
+      await putAsset({ id: lightId(src.id), projectId: project().id, kind: 'proxy', blob }).catch((err) => console.warn('Copia ligera sin guardar', err));
+    },
+  });
+
   // ================================================================ estado y cambios
 
   const project = () => app.getProject();
@@ -109,6 +124,8 @@ export function createEditor(app) {
     player.solid = sel?.id;
     player.load(timeline, edit, images, sources);
     tracks.set({ edit, timeline, sources, images });
+    for (const p of timeline.pieces) proxies.want(p.src);
+    for (const l of edit.layers) if (l.type === 'video' && sources.has(l.assetId)) proxies.want(sources.get(l.assetId));
     tracks.sel = sel;
     $('edEmpty').hidden = timeline.pieces.length > 0;
     $('edExportTop').disabled = !timeline.pieces.length;
@@ -170,7 +187,7 @@ export function createEditor(app) {
     if (o && seek && s.type !== 'audio' && !inRange()) player.seek(s.type === 'clip' ? (player.t < o.outStart ? o.outStart + 0.001 : o.outEnd - 0.03) : o.start + 0.001);
     if (s) haptic(5);
     player.solid = s?.id;
-    player.draw();
+    player.redraw();
     tracks.select(s);
     renderTools();
     drawBox();
@@ -1691,6 +1708,7 @@ export function createEditor(app) {
     toolsKey = '';
     for (const m of [sources, images]) m.clear();
     tracks.clear();
+    proxies.clear();
     player.release();
     $('edName').textContent = p.name;
     busy('Abriendo el proyecto…');
@@ -1707,8 +1725,15 @@ export function createEditor(app) {
     const old = p.edit || {};
     edit = isModern(old) ? normalize(old) : migrate(p, app.segments(), app.takes());
     const used = new Set([edit.logo.assetId, ...edit.main.map((c) => c.srcId), ...edit.layers.map((l) => l.assetId), ...edit.audio.map((a) => a.assetId)]);
-    for (const a of await assetsFor(p.id)) {
+    const stored = await assetsFor(p.id);
+    const light = new Map(stored.filter((a) => a.kind === 'proxy').map((a) => [a.id, a.blob]));
+    for (const a of stored) {
       if (run !== loadId) return;
+      if (a.kind === 'proxy') {
+        const id = a.id.slice(3);
+        if (!used.has(id) && !sources.has(id)) await deleteAsset(a.id);
+        continue;
+      }
       // Lo que ya no se usa (se quitó en otra sesión) deja de ocupar sitio.
       if (!used.has(a.id)) await deleteAsset(a.id);
       else {
@@ -1717,6 +1742,7 @@ export function createEditor(app) {
       }
     }
     if (run !== loadId) return;
+    for (const s of sources.values()) if (light.has(lightId(s.id))) s.light = light.get(lightId(s.id));
     syncTakes(edit, app.takes());
     timeline = { pieces: [], chunks: [], duration: 0 };
     refresh();
@@ -1742,6 +1768,7 @@ export function createEditor(app) {
       loadId++;
       view.classList.remove('full');
       player.release();
+      proxies.clear();
       tracks.clear();
       busy(null);
     },
@@ -1755,6 +1782,6 @@ export function createEditor(app) {
     },
     importFiles,
     /** Para pruebas automáticas. */
-    debug: () => ({ edit, timeline, player, tracks, sel, select, ops, panels, sources, history }),
+    debug: () => ({ edit, timeline, player, tracks, sel, select, ops, panels, sources, history, proxies }),
   };
 }

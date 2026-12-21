@@ -6,6 +6,7 @@ import { drawFrame, outputDims, transitionAt, Fx } from './render.js';
 import { pieceAt, srcTime, speechOut } from './model.js';
 
 const PREVIEW_SIDE = 960; // lado largo de la vista previa
+const SLOW_SIDE = 640; // si el móvil no da abasto al reproducir
 
 function makeVideo() {
   const el = document.createElement('video');
@@ -18,12 +19,13 @@ function makeVideo() {
 export class Player {
   constructor(canvas, { onTime, onState } = {}) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.side = PREVIEW_SIDE;
     this.onTime = onTime;
     this.onState = onState;
     this.fx = new Fx(PREVIEW_SIDE);
     this.urls = new Map(); // srcId -> url
-    this.slots = [this.#slot(), this.#slot()];
+    this.slots = [this.#slot(), this.#slot(), this.#slot()]; // tres: volver a un vídeo reciente no obliga a abrirlo otra vez
     this.cur = 0;
     this.grab = this.#slot(); // para buscar el último fotograma del clip anterior en las transiciones
     this.extra = new Map(); // id de audio o vídeo superpuesto -> reproductor
@@ -34,12 +36,20 @@ export class Player {
     this.piece = null;
     this.raf = 0;
     this.duck = 1;
+    this.stale = new Set(); // vídeos cuya copia ligera ha llegado mientras se reproducía
+    this.uses = 0;
+    new ResizeObserver(([e]) => {
+      this.stage = e.contentRect;
+      this.#fit();
+    }).observe(canvas.parentElement);
   }
 
   #slot() {
     const s = { el: makeVideo(), srcId: null, want: null, cued: null };
     const redraw = () => {
-      // Al arrastrar la línea de tiempo llegan muchos saltos: solo se atiende el último.
+      // Al deslizar llegan más saltos de los que da tiempo a buscar. Se pinta lo que acaba de llegar y después se
+      // busca solo el último pedido: así la imagen acompaña al dedo en vez de quedarse congelada.
+      if (s !== this.grab && !this.playing && s.el.readyState >= 2) this.draw();
       if (s.want != null && s.el.readyState >= 1) {
         const w = s.want;
         s.want = null;
@@ -53,12 +63,41 @@ export class Player {
     };
     s.el.addEventListener('seeked', redraw);
     s.el.addEventListener('loadeddata', redraw);
+    s.el.addEventListener('error', () => {
+      const src = this.sources?.get(s.srcId);
+      if (!src?.light || !s.el.getAttribute('src')) return;
+      src.light = null; // la copia no se puede abrir: se sigue con el original
+      this.sourceChanged(src.id);
+    });
     return s;
   }
 
   #url(src) {
-    if (!this.urls.has(src.id)) this.urls.set(src.id, URL.createObjectURL(src.blob));
+    if (!this.urls.has(src.id)) this.urls.set(src.id, URL.createObjectURL(src.light || src.blob));
     return this.urls.get(src.id);
+  }
+
+  /** Primer instante del archivo que se reproduce (la copia ligera siempre empieza en 0). */
+  #t0(src) {
+    return src.light ? 0 : src.analysis?.t0 || 0;
+  }
+
+  /** Ha llegado (o ha fallado) la copia ligera de un vídeo. Si se está reproduciendo, se cambia al parar. */
+  sourceChanged(id) {
+    if (this.playing) return void this.stale.add(id);
+    if (!this.urls.has(id)) return;
+    URL.revokeObjectURL(this.urls.get(id));
+    this.urls.delete(id);
+    for (const s of [...this.slots, this.grab, ...this.extra.values()]) {
+      if (s.srcId === id) Object.assign(s, { srcId: null, cued: null });
+    }
+    const each = (x) => {
+      const e = this.extra.get(x.id);
+      if (e && !e.srcId && x.assetId === id) this.#load(e, this.sources.get(id));
+    };
+    this.edit.audio.forEach(each);
+    this.edit.layers.forEach(each);
+    if (this.timeline) this.seek(this.t);
   }
 
   #load(slot, src) {
@@ -105,13 +144,42 @@ export class Player {
   #resize() {
     const a = this.timeline.pieces[0]?.src.analysis;
     const { width, height } = outputDims(a?.width || 1080, a?.height || 1920, this.edit.format, 720);
-    const k = Math.min(1, PREVIEW_SIDE / Math.max(width, height));
+    const k = Math.min(1, this.side / Math.max(width, height));
     const w = Math.round(width * k);
     const h = Math.round(height * k);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
+      this.#fit();
     }
+  }
+
+  /** Ajusta el lienzo al hueco disponible, sea cual sea su resolución interna. */
+  #fit() {
+    const { width: W, height: H } = this.stage || {};
+    if (!W || !H) return;
+    const { canvas } = this;
+    const k = Math.min(W / canvas.width, H / canvas.height);
+    canvas.style.width = `${Math.floor(canvas.width * k)}px`;
+    canvas.style.height = `${Math.floor(canvas.height * k)}px`;
+  }
+
+  /** Cambia la resolución interna de la vista previa. */
+  #quality(side) {
+    if (this.side === side || !this.timeline) return;
+    this.side = side;
+    this.#resize();
+  }
+
+  /** Un reproductor libre para `src`: el que ya lo tenga abierto o, si no, el que lleve más tiempo sin usarse. */
+  #spare(src) {
+    const free = this.slots.filter((s) => s !== this.#slotOf());
+    return free.find((s) => s.srcId === src.id) || free.sort((a, b) => (a.used || 0) - (b.used || 0))[0];
+  }
+
+  #use(s) {
+    this.cur = this.slots.indexOf(s);
+    s.used = ++this.uses;
   }
 
   #slotOf() {
@@ -120,7 +188,7 @@ export class Player {
 
   #media(piece, t) {
     // Medio fotograma antes del final: pedir justo el final a veces no devuelve imagen.
-    return (piece.src.analysis.t0 || 0) + Math.min(srcTime(piece, t), piece.srcEnd - 0.02);
+    return this.#t0(piece.src) + Math.min(srcTime(piece, t), piece.srcEnd - 0.02);
   }
 
   seek(t) {
@@ -131,7 +199,7 @@ export class Player {
     this.piece = piece;
     if (piece && this.playing) this.#start(piece);
     else if (piece && piece.item.kind !== 'image') {
-      if (this.#slotOf().srcId !== piece.src.id && this.slots[1 - this.cur].srcId === piece.src.id) this.cur = 1 - this.cur;
+      if (this.#slotOf().srcId !== piece.src.id) this.#use(this.#spare(piece.src));
       const s = this.#slotOf();
       s.cued = null;
       this.#load(s, piece.src);
@@ -140,7 +208,15 @@ export class Player {
     if (!this.playing) this.#ensureFrozen();
     this.#syncExtra();
     this.onTime?.(this.t);
-    this.draw();
+    this.redraw();
+  }
+
+  /** Pinta en el próximo refresco de pantalla; pedirlo varias veces cuesta lo mismo que una. */
+  redraw() {
+    this.pending ||= requestAnimationFrame(() => {
+      this.pending = 0;
+      if (!this.playing) this.draw();
+    });
   }
 
   /** Reproduce desde `this.t` dentro de `piece`. */
@@ -171,13 +247,17 @@ export class Player {
     }
     this.playing = true;
     // iPhone solo deja sonar los reproductores que se activaron con un toque: se preparan todos ahora.
-    for (const s of [this.slots[1 - this.cur], ...this.extra.values()]) {
+    const first = this.timeline.pieces.find((p) => p.item.kind !== 'image');
+    for (const s of this.slots) if (first && !s.srcId) this.#load(s, first.src);
+    for (const s of [...this.slots.filter((x) => x !== this.#slotOf()), ...this.extra.values()]) {
       if (!s.el.src || s.unlocked) continue;
       s.unlocked = true;
       s.el.play().then(() => !s.live && s.el.pause()).catch(() => {});
     }
     this.#start(pieceAt(this.timeline, this.t));
     this.clock = performance.now();
+    this.pace = { from: this.clock, ticks: 0 };
+    this.shown = -1;
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame(() => this.#tick());
     this.onState?.(true);
@@ -197,6 +277,10 @@ export class Player {
     }
     if (was) {
       this.onState?.(false);
+      this.#quality(PREVIEW_SIDE); // en pausa, siempre con toda la nitidez
+      const late = [...this.stale];
+      this.stale.clear();
+      late.forEach((id) => this.sourceChanged(id));
       this.draw();
     }
   }
@@ -215,7 +299,7 @@ export class Player {
       s.live = true;
       if (!el.paused && !el.seeking && s.want == null && el.readyState >= 2) {
         // El reloj lo marca el propio vídeo.
-        this.t = piece.outStart + Math.max(0, el.currentTime - (piece.src.analysis.t0 || 0) - piece.srcStart) / piece.speed;
+        this.t = piece.outStart + Math.max(0, el.currentTime - this.#t0(piece.src) - piece.srcStart) / piece.speed;
         this.stall = 0;
         ended = el.ended;
       } else {
@@ -237,9 +321,24 @@ export class Player {
       this.#advance(piece, next);
     }
     this.#syncExtra();
-    this.draw();
+    // La pantalla puede ir a 60 o 120 Hz, pero solo se dibuja cuando toca un fotograma nuevo del vídeo.
+    const n = Math.floor(this.t * (this.edit.fps || 30) + 0.01);
+    if (n !== this.shown) {
+      this.shown = n;
+      this.draw();
+    }
     this.onTime?.(this.t);
+    this.#watch(now);
     this.raf = requestAnimationFrame(() => this.#tick());
+  }
+
+  /** Si el móvil no llega a 24 refrescos por segundo, baja la resolución de la vista previa hasta parar. */
+  #watch(now) {
+    const p = this.pace;
+    p.ticks++;
+    if (now - p.from < 1000) return;
+    if ((p.ticks * 1000) / (now - p.from) < 24) this.#quality(SLOW_SIDE);
+    this.pace = { from: now, ticks: 0 };
   }
 
   /** ¿`next` continúa la misma toma sin salto? Entonces no hace falta cambiar de reproductor. */
@@ -249,8 +348,8 @@ export class Player {
 
   #cue(next, piece) {
     if (next.item.kind === 'image' || this.#seamless(piece, next)) return;
-    const s = this.slots[1 - this.cur];
-    if (s.cued === next.item.id) return;
+    if (this.next?.cued === next.item.id && this.next !== this.#slotOf()) return;
+    const s = (this.next = this.#spare(next.src));
     s.cued = next.item.id;
     this.#load(s, next.src);
     this.#seekEl(s, this.#media(next, next.outStart));
@@ -270,8 +369,8 @@ export class Player {
     old.el.pause();
     if (next.item.kind !== 'image') {
       this.#cue(next, piece);
-      this.cur = 1 - this.cur;
-      const s = this.#slotOf();
+      const s = this.next;
+      this.#use(s);
       s.cued = null;
       this.piece = next;
       this.stall = 0;
@@ -320,7 +419,13 @@ export class Player {
   #frame(piece) {
     if (piece.item.kind === 'image') return this.#still(piece);
     const s = this.#slotOf();
-    if (s.srcId !== piece.src.id || s.el.readyState < 2 || !s.el.videoWidth) return null;
+    const ok = s.srcId === piece.src.id && s.el.readyState >= 2 && s.el.videoWidth;
+    // Aún no ha llegado y lo que se ve es de otro sitio: mejor una miniatura borrosa que una imagen equivocada.
+    if (!this.playing && (!ok || s.el.seeking) && (s.srcId !== this.seen?.id || Math.abs(srcTime(piece, this.t) - this.seen.at) > 2)) {
+      const im = this.thumb?.(piece.src, srcTime(piece, this.t));
+      if (im) return { img: im, w: im.width, h: im.height, rough: true };
+    }
+    if (!ok) return null;
     return { img: s.el, w: s.el.videoWidth, h: s.el.videoHeight };
   }
 
@@ -366,7 +471,7 @@ export class Player {
       const len = src.analysis?.duration || Infinity;
       let at = x.in + Math.max(0, t - x.start);
       if (x.loop) at %= len;
-      const media = at + (src.analysis?.t0 || 0);
+      const media = at + this.#t0(src);
       if (this.playing && active && at < len) {
         e.live = true;
         if (e.el.paused) {
@@ -404,6 +509,7 @@ export class Player {
     const piece = this.piece;
     const frame = piece && this.#frame(piece);
     if (!frame) return; // cargando: se queda la imagen anterior
+    if (piece.item.kind !== 'image') this.seen = { id: piece.src.id, at: frame.rough ? srcTime(piece, this.t) : this.#slotOf().el.currentTime - this.#t0(piece.src) };
     drawFrame(ctx, canvas.width, canvas.height, {
       t: Math.min(this.t, timeline.duration - 0.001), piece, frame, frozen: this.frozen, pip: this.pips = this.#pip(),
       timeline, edit: this.edit, images: this.images, fx: this.fx, solid: this.playing ? null : this.solid,
@@ -421,6 +527,9 @@ export class Player {
     this.extra.clear();
     for (const u of this.urls.values()) URL.revokeObjectURL(u);
     this.urls.clear();
+    this.stale.clear();
+    this.seen = this.next = null;
+    this.side = PREVIEW_SIDE;
     this.frozen = null;
     this.timeline = null;
     this.piece = null;
