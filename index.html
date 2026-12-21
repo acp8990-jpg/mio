@@ -2,9 +2,9 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>TeleClip</title>
-  <meta name="description" content="Teleprompter sin límite de caracteres que graba clip a clip y une los clips en el móvil.">
+  <meta name="description" content="Teleprompter sin límite y editor de vídeo multipista, en tu móvil y sin subir nada.">
   <meta name="theme-color" content="#000000">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,6 +13,7 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/editor.css">
   <script type="importmap">{ "imports": { "mediabunny": "./vendor/mediabunny.min.mjs" } }</script>
   <script type="module" src="js/app.js"></script>
 </head>
@@ -44,22 +45,27 @@
     <symbol id="i-frame" viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </svg>
 
-  <!-- 1. GUION -->
-  <main id="view-script" class="view">
+  <!-- 0. INICIO -->
+  <main id="view-home" class="view home">
     <header class="bar top-bar">
       <h1 class="brand"><span class="brand-mark"><svg><use href="#i-camera"/></svg></span>TeleClip</h1>
-      <div class="project-row">
-        <select id="projectSel" aria-label="Proyecto"></select>
-        <button id="projectMenu" class="round" type="button" aria-label="Opciones del proyecto"><svg><use href="#i-dots"/></svg></button>
-      </div>
     </header>
-    <div id="projectActions" class="row wrap" hidden>
-      <button id="projectNew" class="ghost" type="button">+ Nuevo vídeo</button>
-      <button id="projectRename" class="ghost" type="button">Renombrar</button>
-      <button id="projectDup" class="ghost" type="button">Duplicar guion</button>
-      <button id="projectDelete" class="ghost danger" type="button">Borrar</button>
+    <div class="home-new">
+      <button id="homeNew" class="new-card primary-card" type="button"><span class="ic" data-icon="plus"></span><b>Nuevo vídeo</b><small>Edita vídeos y fotos</small></button>
+      <button id="homePrompter" class="new-card" type="button"><span class="ic" data-icon="prompter"></span><b>Teleprompter</b><small>Escribe el guion y grábate</small></button>
     </div>
+    <h2 class="section-title">Tus proyectos</h2>
+    <div id="homeList" class="home-list"></div>
+    <input id="homeFiles" type="file" accept="video/*,image/*" multiple hidden>
+  </main>
 
+  <!-- 1. GUION -->
+  <main id="view-script" class="view" hidden>
+    <header class="bar top-bar">
+      <button id="scriptBack" class="round" type="button" aria-label="Volver a los proyectos"><svg><use href="#i-back"/></svg></button>
+      <input id="projectName" class="name-input" type="text" maxlength="80" aria-label="Nombre del proyecto">
+      <button id="scriptEdit" class="cta small-cta" type="button"><svg><use href="#i-cut"/></svg>Editar<span id="clipBadge" class="badge" hidden></span></button>
+    </header>
     <div class="script-card">
       <div class="card-head">
         <span class="card-title"><svg><use href="#i-doc"/></svg>Guion</span>
@@ -267,188 +273,47 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
     </section>
   </main>
 
-  <!-- 3. EDITOR -->
+  <!-- 3. EDITOR (tools y paneles se crean en js/editor.js) -->
   <main id="view-clips" class="view editor" hidden>
-    <header class="bar ed-bar">
-      <button id="edBack" class="round" type="button" aria-label="Volver al guion"><svg><use href="#i-back"/></svg></button>
-      <div class="ed-title"><h1>Editar</h1><span id="edDuration" class="muted"></span></div>
-      <button id="edExportTop" class="cta small-cta" type="button"><svg><use href="#i-export"/></svg>Exportar</button>
+    <header class="ed-bar">
+      <button id="edBack" class="round" type="button" aria-label="Volver a los proyectos"><svg><use href="#i-back"/></svg></button>
+      <strong id="edName" class="ed-name"></strong>
+      <button id="edRes" class="res" type="button" aria-label="Resolución y calidad">1080p</button>
+      <button id="edExportTop" class="cta small-cta" type="button">Exportar</button>
     </header>
 
-    <div class="ed-stage">
-      <canvas id="edCanvas" aria-label="Vista previa del vídeo editado"></canvas>
-      <div id="edEmpty" class="ed-empty" hidden>Graba algún clip para empezar a editar.</div>
-      <div id="edBusy" class="ed-busy" hidden></div>
+    <div class="ed-stage" id="edStage">
+      <canvas id="edCanvas" aria-label="Vista previa del vídeo"></canvas>
+      <div id="edEmpty" class="ed-empty" hidden>Toca «Añadir vídeos o fotos» para empezar</div>
+      <i id="edGuideX" class="guide" hidden></i><i id="edGuideY" class="guide h" hidden></i>
+      <div id="edBox" hidden>
+        <button type="button" data-box="del" aria-label="Eliminar">✕</button>
+        <button type="button" data-box="edit" aria-label="Editar">✎</button>
+        <span data-box="turn" aria-label="Girar y cambiar el tamaño">⤡</span>
+      </div>
+      <div id="edBusy" class="ed-busy" hidden><i class="spin"></i><span id="edBusyText"></span><button id="edBusyCancel" class="ghost" type="button" hidden>Cancelar</button></div>
     </div>
+
     <div class="ed-transport">
-      <button id="edPlay" class="icon-btn" type="button" aria-label="Reproducir"><svg><use href="#i-play"/></svg></button>
-      <input id="edSeek" type="range" min="0" max="1000" step="1" value="0" aria-label="Posición">
-      <span id="edTime" class="muted mono">00:00 / 00:00</span>
+      <span id="edTime" class="mono"></span>
+      <button id="edPlay" class="icon-btn play" type="button" aria-label="Reproducir"></button>
+      <span class="ed-trail">
+        <button id="edKey" class="icon-btn" type="button" aria-label="Fotograma clave" title="Fotograma clave"></button>
+        <button id="edUndo" class="icon-btn" type="button" aria-label="Deshacer" title="Deshacer"></button>
+        <button id="edRedo" class="icon-btn" type="button" aria-label="Rehacer" title="Rehacer"></button>
+        <button id="edFull" class="icon-btn" type="button" aria-label="Pantalla completa" title="Pantalla completa"></button>
+      </span>
     </div>
 
-    <div class="ed-panels">
+    <canvas id="edTracks" class="ed-tracks" aria-label="Línea de tiempo: desliza para moverte, toca un elemento para editarlo"></canvas>
+    <nav id="edTools" class="ed-tools" aria-label="Herramientas"></nav>
+    <section id="edSheet" class="ed-sheet" hidden></section>
+    <section id="edExport" class="ed-export" hidden></section>
 
-    <section class="ed-panel" data-epanel="clips">
-      <label class="check"><input id="edAutoTrim" type="checkbox"> Recortar solo el principio y el final de cada clip</label>
-      <label class="field"><span>Quitar silencios</span>
-        <select id="edSilence">
-          <option value="off">No</option>
-          <option value="suave">Suave (solo las pausas largas)</option>
-          <option value="fuerte">Fuerte (ritmo rápido, cortes seguidos)</option>
-        </select></label>
-      <ol id="clipList" class="clip-list"></ol>
-      <button id="clearAll" class="ghost danger" type="button">Borrar todas las tomas</button>
-    </section>
-
-    <section class="ed-panel" data-epanel="subs" hidden>
-      <label class="check"><input id="capOn" type="checkbox"> Subtítulos automáticos</label>
-      <div class="chips" id="capStyles">
-        <button type="button" data-style="resaltado">Resaltado</button>
-        <button type="button" data-style="karaoke">Karaoke</button>
-        <button type="button" data-style="grande">Grande</button>
-        <button type="button" data-style="clasico">Clásico</button>
-      </div>
-      <label class="field"><span>Letra</span>
-        <select id="capFont">
-          <option value="sans">Moderna</option>
-          <option value="redondeada">Redondeada</option>
-          <option value="condensada">Estrecha</option>
-          <option value="serif">Clásica (serif)</option>
-        </select></label>
-      <label class="slider"><span>Tamaño <b id="capSizeVal"></b></span><input id="capSize" type="range" min="50" max="180" step="5"></label>
-      <label class="slider"><span>Posición vertical <b id="capPosVal"></b></span><input id="capPos" type="range" min="5" max="95" step="1"></label>
-      <label class="slider"><span>Palabras por frase <b id="capWordsVal"></b></span><input id="capWords" type="range" min="1" max="8" step="1"></label>
-      <label class="check"><input id="capUpper" type="checkbox"> En mayúsculas</label>
-      <div class="row colors">
-        <label class="color"><input id="capColor" type="color"> Texto</label>
-        <label class="color"><input id="capAccent" type="color"> Destacado</label>
-      </div>
-      <p class="muted small">Los subtítulos usan el texto de tu guion, sincronizado con tu voz. Puedes corregir el texto de cada clip en la pestaña Clips.</p>
-    </section>
-
-    <section class="ed-panel" data-epanel="fx" hidden>
-      <label class="field"><span>Zoom</span>
-        <select id="fxZoom">
-          <option value="off">Sin zoom</option>
-          <option value="alterno">Alternar en cada corte (dinámico)</option>
-          <option value="acercar">Acercar poco a poco</option>
-        </select></label>
-      <label class="field"><span>Transición entre clips</span>
-        <select id="fxTransition">
-          <option value="corte">Corte directo</option>
-          <option value="fundido">Fundido a negro</option>
-          <option value="flash">Destello blanco</option>
-          <option value="zoom">Zoom rápido</option>
-        </select></label>
-      <label class="field"><span>Formato</span>
-        <select id="fxFormat">
-          <option value="auto">Como se grabó</option>
-          <option value="9:16">Vertical 9:16 (TikTok, Reels, Shorts)</option>
-          <option value="4:5">4:5 (publicación de Instagram)</option>
-          <option value="1:1">Cuadrado 1:1</option>
-          <option value="16:9">Horizontal 16:9 (YouTube)</option>
-        </select></label>
-      <label class="slider" id="fxReframeField"><span>Encuadre (si el formato recorta) <b id="fxReframeVal"></b></span>
-        <input id="fxReframe" type="range" min="0" max="100" step="1"></label>
-    </section>
-
-    <section class="ed-panel" data-epanel="audio" hidden>
-      <h3 class="sub">Música de fondo</h3>
-      <div class="row wrap">
-        <button id="musicPick" class="ghost" type="button">Elegir canción…</button>
-        <input id="musicFile" type="file" accept="audio/*" hidden>
-        <span id="musicName" class="muted"></span>
-        <button id="musicRemove" class="ghost danger" type="button" hidden>Quitar</button>
-      </div>
-      <label class="slider"><span>Volumen de la música <b id="musicVolVal"></b></span><input id="musicVol" type="range" min="0" max="100" step="1"></label>
-      <label class="check"><input id="musicDuck" type="checkbox"> Bajar la música cuando hablo</label>
-      <h3 class="sub">Voz</h3>
-      <label class="check"><input id="voiceEnhance" type="checkbox"> Mejorar la voz (ecualizador y compresor)</label>
-      <label class="check"><input id="voiceGate" type="checkbox"> Silenciar el ruido entre frases</label>
-      <label class="slider"><span>Volumen de la voz <b id="voiceVolVal"></b></span><input id="voiceVol" type="range" min="0" max="200" step="5"></label>
-      <p class="muted small">La mejora de voz se aplica al exportar; en la vista previa se oye la voz original.</p>
-    </section>
-
-    <section class="ed-panel" data-epanel="items" hidden>
-      <div class="row wrap">
-        <button id="addText" class="ghost" type="button">+ Texto</button>
-        <button id="addEmoji" class="ghost" type="button">+ Emoji</button>
-        <button id="addImage" class="ghost" type="button">+ Imagen</button>
-        <input id="imageFile" type="file" accept="image/*" hidden>
-      </div>
-      <p class="muted small">Arrastra los elementos sobre la vista previa para colocarlos.</p>
-      <ol id="overlayList" class="overlay-list"></ol>
-      <h3 class="sub">Logo o marca de agua</h3>
-      <div class="row wrap">
-        <button id="logoPick" class="ghost" type="button">Elegir logo…</button>
-        <input id="logoFile" type="file" accept="image/*" hidden>
-        <button id="logoRemove" class="ghost danger" type="button" hidden>Quitar</button>
-      </div>
-      <div id="logoOpts" class="tab-panel" hidden>
-        <label class="field"><span>Esquina</span>
-          <select id="logoCorner">
-            <option value="tr">Arriba a la derecha</option>
-            <option value="tl">Arriba a la izquierda</option>
-            <option value="br">Abajo a la derecha</option>
-            <option value="bl">Abajo a la izquierda</option>
-          </select></label>
-        <label class="slider"><span>Tamaño <b id="logoSizeVal"></b></span><input id="logoSize" type="range" min="5" max="40" step="1"></label>
-        <label class="slider"><span>Opacidad <b id="logoOpVal"></b></span><input id="logoOp" type="range" min="10" max="100" step="5"></label>
-      </div>
-      <h3 class="sub">Barra de progreso</h3>
-      <label class="check"><input id="progOn" type="checkbox"> Mostrar barra de progreso</label>
-      <div class="row wrap">
-        <label class="color"><input id="progColor" type="color"> Color</label>
-        <select id="progPos"><option value="bottom">Abajo</option><option value="top">Arriba</option></select>
-      </div>
-    </section>
-
-    <section class="ed-panel export" data-epanel="export" hidden>
-      <label class="field">
-        <span>Resolución del vídeo final (MP4)</span>
-        <select id="exportRes">
-          <option value="original">Original (sin reescalar)</option>
-          <option value="720">720p · HD</option>
-          <option value="1080">1080p · Full HD</option>
-          <option value="1440">1440p · 2K</option>
-          <option value="2160">2160p · 4K</option>
-        </select>
-      </label>
-      <h3 class="sub">Portada</h3>
-      <div class="row wrap">
-        <button id="coverHere" class="ghost" type="button">Usar este momento como portada</button>
-        <span id="coverTime" class="muted"></span>
-      </div>
-      <label class="field"><span>Título de la portada (opcional)</span><input id="coverTitle" type="text" maxlength="80" placeholder="Ej.: 3 trucos para grabar mejor"></label>
-      <label class="check"><input id="coverFirst" type="checkbox"> Poner la portada al principio del vídeo (para que se vea en el perfil)</label>
-      <button id="coverDownload" class="ghost" type="button">Descargar portada (JPG)</button>
-      <button id="exportBtn" class="primary big" type="button">Exportar vídeo</button>
-      <div id="exportProgress" class="progress" hidden><div></div></div>
-      <p id="exportStatus" class="muted"></p>
-      <div id="exportResult" hidden>
-        <video id="exportVideo" controls playsinline></video>
-        <div class="row">
-          <button id="downloadExport" class="primary" type="button">Descargar</button>
-          <button id="shareExport" class="ghost" type="button" hidden>Compartir</button>
-        </div>
-      </div>
-    </section>
-    </div>
-
-    <div class="ed-tabs" role="tablist">
-      <button type="button" data-etab="clips" class="active"><svg><use href="#i-cut"/></svg><span>Clips</span></button>
-      <button type="button" data-etab="subs"><svg><use href="#i-cc"/></svg><span>Subtítulos</span></button>
-      <button type="button" data-etab="fx"><svg><use href="#i-fx"/></svg><span>Efectos</span></button>
-      <button type="button" data-etab="audio"><svg><use href="#i-music"/></svg><span>Audio</span></button>
-      <button type="button" data-etab="items"><svg><use href="#i-sticker"/></svg><span>Elementos</span></button>
-      <button type="button" data-etab="export"><svg><use href="#i-export"/></svg><span>Exportar</span></button>
-    </div>
+    <input id="edMedia" type="file" accept="video/*,image/*" multiple hidden>
+    <input id="edImage" type="file" accept="image/*" hidden>
+    <input id="edAudioFile" type="file" accept="audio/*,video/*" hidden>
   </main>
-
-  <nav id="tabs" class="tabs">
-    <button data-view="script" class="active" type="button"><svg><use href="#i-doc"/></svg><span>Guion</span></button>
-    <button data-view="clips" type="button"><svg><use href="#i-cut"/></svg><span>Editar</span><span id="clipBadge" class="badge" hidden></span></button>
-  </nav>
 
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

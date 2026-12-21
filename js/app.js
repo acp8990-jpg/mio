@@ -3,6 +3,7 @@ import {
   loadJSON, saveJSON, loadText, requestPersistence,
 } from './storage.js';
 import { createEditor } from './editor.js';
+import { icon, h } from './icons.js';
 import { Camera, outputSize } from './camera.js';
 import { ADJUST_DEFAULTS, PRESETS } from './grade.js';
 import { tokenize, ScriptMatcher, SpeechFollower, LevelFollower, speechSupported } from './voice.js';
@@ -166,11 +167,22 @@ let projectSaveTimer = 0;
 function saveProject() {
   clearTimeout(projectSaveTimer);
   const p = state.project;
-  projectSaveTimer = setTimeout(() => putProject(p).catch((err) => {
+  pendingSave = p;
+  projectSaveTimer = setTimeout(flushProject, 150);
+}
+let pendingSave = null;
+/** Guarda ya lo que estuviera pendiente. */
+async function flushProject() {
+  clearTimeout(projectSaveTimer);
+  const p = pendingSave;
+  pendingSave = null;
+  if (!p) return;
+  await putProject(p).catch((err) => {
     console.error(err);
     toast('No se pudo guardar el proyecto');
-  }), 150);
+  });
 }
+window.addEventListener('pagehide', flushProject);
 
 function newProjectData(name, script = '') {
   const now = Date.now();
@@ -178,6 +190,7 @@ function newProjectData(name, script = '') {
 }
 
 async function loadProject(id) {
+  await flushProject();
   let p = id ? await getProject(id) : null;
   if (!p) {
     const all = await listProjects();
@@ -200,75 +213,130 @@ async function loadProject(id) {
   }
   updateBadge();
   updateSegments();
-  await renderProjectSelect();
-  editor.refresh();
+  $('projectName').value = p.name;
+  await editor.refresh();
 }
 
-async function renderProjectSelect() {
-  const sel = $('projectSel');
-  sel.replaceChildren();
-  const all = (await listProjects()).sort((a, b) => b.updatedAt - a.updatedAt);
-  for (const p of all) {
-    const o = document.createElement('option');
-    o.value = p.id;
-    o.textContent = p.id === state.project.id ? state.project.name : p.name;
-    sel.append(o);
+/** ¿Proyecto sin nada dentro? Se reutiliza en vez de acumular proyectos vacíos. */
+const isBlank = (p, takes) => !p.script?.trim() && !takes && !p.edit?.main?.length;
+
+async function newProject(name) {
+  const cur = state.project;
+  if (cur && isBlank(cur, state.takes.size)) {
+    cur.name = name;
+    cur.createdAt = Date.now();
+    await putProject(cur);
+    await loadProject(cur.id);
+    return;
   }
-  sel.value = state.project.id;
+  const p = newProjectData(name);
+  await putProject(p);
+  await loadProject(p.id);
 }
 
-$('projectSel').addEventListener('change', (e) => loadProject(e.target.value));
-$('projectMenu').addEventListener('click', () => ($('projectActions').hidden = !$('projectActions').hidden));
-$('projectNew').addEventListener('click', async () => {
-  const name = prompt('Nombre del nuevo vídeo', `Vídeo ${new Date().toLocaleDateString('es')}`);
-  if (name == null) return;
-  const p = newProjectData(name.trim() || 'Vídeo sin título');
-  await putProject(p);
-  $('projectActions').hidden = true;
-  await loadProject(p.id);
+const autoName = () => `Vídeo ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'short' })}, ${new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}`;
+
+async function renderHome() {
+  await flushProject();
+  const all = (await listProjects()).sort((a, b) => b.updatedAt - a.updatedAt);
+  const cards = [];
+  for (const p of all) {
+    const own = p.id === state.project?.id;
+    const n = own ? state.takes.size : p.script?.trim() || p.edit?.main?.length ? 1 : (await takesFor(p.id)).length;
+    if (isBlank(p, n)) continue;
+    const words = p.script?.trim() ? p.script.trim().split(/\s+/).length : 0;
+    const info = p.edit?.main?.length ? fmtTime(p.duration) : n && !words ? 'Con tomas grabadas' : `Guion · ${words} palabras`;
+    const open = async () => {
+      await loadProject(p.id);
+      showView(p.edit?.main?.length || (!p.script?.trim() && n) ? 'clips' : 'script');
+    };
+    cards.push(h('article', { class: 'proj' },
+      h('button', { class: 'proj-main', onclick: open, 'aria-label': `Abrir ${p.name}` },
+        p.thumb ? h('img', { src: p.thumb, alt: '' }) : h('span', { class: 'proj-ph', html: icon(p.edit?.main?.length ? 'camera' : 'prompter') }),
+        h('b', {}, p.name), h('small', {}, `${info} · ${new Date(p.updatedAt).toLocaleDateString('es', { day: 'numeric', month: 'short' })}`)),
+      h('button', { class: 'proj-menu', 'aria-label': `Opciones de ${p.name}`, html: icon('dots'), onclick: () => projectMenu(p) })));
+  }
+  $('homeList').replaceChildren(...(cards.length ? cards : [h('p', { class: 'empty' }, 'Aquí aparecerán tus vídeos. Se guardan solo en este dispositivo.')]));
+}
+
+function projectMenu(p) {
+  const close = () => dlg.remove();
+  const act = (ic, label, fn, cls = '') => h('button', { class: `wide ${cls}`, html: `${icon(ic)}<span>${label}</span>`, onclick: async () => {
+    close();
+    await fn();
+    renderHome();
+  } });
+  const dlg = h('div', { class: 'menu-back', onclick: (e) => e.target === dlg && close() }, h('div', { class: 'menu', role: 'dialog', 'aria-label': p.name },
+    h('strong', {}, p.name),
+    act('prompter', 'Abrir el guion', async () => {
+      await loadProject(p.id);
+      showView('script');
+    }),
+    act('edit', 'Renombrar', async () => {
+      const name = prompt('Nuevo nombre', p.name)?.trim();
+      if (!name) return;
+      p.name = name;
+      if (state.project.id === p.id) state.project.name = name;
+      await putProject(p);
+    }),
+    act('copy', 'Duplicar guion y estilo', async () => {
+      const q = newProjectData(`${p.name} (copia)`, p.script);
+      q.splitMode = p.splitMode;
+      const e = structuredClone(p.edit || {});
+      // Se copian los estilos, no los clips ni los archivos (son del proyecto original).
+      if (e.main) Object.assign(e, { main: [], known: [], words: {}, audio: [], layers: (e.layers || []).filter((l) => l.type === 'text' || l.type === 'emoji') });
+      delete e.music;
+      delete e.overlays;
+      if (e.logo) e.logo.assetId = null;
+      if (e.cover) e.cover = { ...e.cover, time: null };
+      q.edit = e;
+      await putProject(q);
+      toast('Proyecto nuevo con el mismo guion y estilo');
+    }),
+    act('trash', 'Borrar', async () => {
+      if (!confirm(`¿Borrar «${p.name}» con todos sus vídeos? No se puede deshacer.`)) return;
+      if (pendingSave?.id === p.id) pendingSave = null;
+      await deleteProject(p.id);
+      if (state.project.id === p.id) await loadProject(null);
+    }, 'danger')));
+  document.body.append(dlg);
+}
+
+document.querySelectorAll('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
+$('homeNew').addEventListener('click', () => $('homeFiles').click());
+$('homeFiles').addEventListener('change', async (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  await newProject(autoName());
+  await showView('clips');
+  editor.importFiles(files);
+});
+$('homePrompter').addEventListener('click', async () => {
+  await newProject(autoName());
+  showView('script');
   scriptEl.focus();
 });
-$('projectRename').addEventListener('click', async () => {
-  const name = prompt('Nuevo nombre', state.project.name);
-  if (!name?.trim()) return;
-  state.project.name = name.trim();
-  await putProject(state.project);
-  await renderProjectSelect();
-});
-$('projectDup').addEventListener('click', async () => {
-  const p = newProjectData(`${state.project.name} (copia)`, state.project.script);
-  p.splitMode = state.project.splitMode;
-  p.edit = structuredClone(state.project.edit || {});
-  delete p.edit.music;
-  if (p.edit.logo) p.edit.logo.assetId = null;
-  p.edit.overlays = (p.edit.overlays || []).filter((o) => o.type !== 'image');
-  await putProject(p);
-  $('projectActions').hidden = true;
-  await loadProject(p.id);
-  toast('Guion duplicado en un vídeo nuevo (sin tomas)');
-});
-$('projectDelete').addEventListener('click', async () => {
-  if (!confirm(`¿Borrar «${state.project.name}» con todas sus tomas? No se puede deshacer.`)) return;
-  await deleteProject(state.project.id);
-  $('projectActions').hidden = true;
-  await loadProject(null);
+$('scriptBack').addEventListener('click', () => showView('home'));
+$('scriptEdit').addEventListener('click', () => showView('clips'));
+$('projectName').addEventListener('change', (e) => {
+  state.project.name = e.target.value.trim() || state.project.name;
+  e.target.value = state.project.name;
+  saveProject();
 });
 
 // ---------------------------------------------------------------- navegación
 
 function showView(name) {
-  for (const v of ['script', 'record', 'clips']) $(`view-${v}`).hidden = v !== name;
-  $('tabs').hidden = name !== 'script';
-  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
-  if (name === 'clips') editor.show();
+  for (const v of ['home', 'script', 'record', 'clips']) $(`view-${v}`).hidden = v !== name;
+  let ready;
+  if (name === 'clips') ready = editor.show();
   else editor.hide();
   if (name === 'script') renderSegPreview();
+  if (name === 'home') renderHome();
   window.scrollTo(0, 0);
+  return ready;
 }
-
-document.querySelectorAll('#tabs button').forEach((b) =>
-  b.addEventListener('click', () => showView(b.dataset.view)),
-);
 
 // ---------------------------------------------------------------- ajustes
 
@@ -1397,13 +1465,13 @@ $('recBack').addEventListener('click', () => {
   closeRecorder();
   showView('script');
 });
-$('recToEdit').addEventListener('click', () => {
+$('recToEdit').addEventListener('click', async () => {
   if (state.recording) return;
+  await state.saving; // que la última toma ya esté en el proyecto
   closeRecorder();
   showView('clips');
 });
-$('edBack').addEventListener('click', () => showView('script'));
-$('edExportTop').addEventListener('click', () => document.querySelector('.ed-tabs button[data-etab="export"]')?.click());
+$('edBack').addEventListener('click', () => showView('home'));
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && state.recording) stopRecording();
@@ -1455,6 +1523,8 @@ const editor = createEditor({
   takes: () => state.takes,
   deleteTake: removeTake,
   openRecorder: (seg) => openRecorder(seg),
+  openScript: () => showView('script'),
+  voiceLang: () => state.settings.voiceLang,
   toast: (m) => toast(m),
   download,
   fmtTime: (s) => fmtTime(s),
@@ -1498,10 +1568,12 @@ async function init() {
     console.error(err);
     toast('No se pudo abrir el almacenamiento local');
   }
+  await showView('home');
   requestPersistence();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
 
+if (new URLSearchParams(location.search).has('debug')) window.__editor = editor; // pruebas automáticas
 init();

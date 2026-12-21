@@ -23,9 +23,9 @@ import {
   canEncodeAudio,
   QUALITY_HIGH,
 } from 'mediabunny';
-import { drawFrame, outputDims, fontFor } from './render.js';
-import { speechOut } from './timeline.js';
-import { mixAudio, RATE } from './audiomix.js';
+import { drawFrame, outputDims, fontFor, loadFonts, Fx } from './render.js';
+import { speechOut, pieceAt, srcTime } from './model.js';
+import { mixAudio, decodeRange, RATE } from './audiomix.js';
 
 /** Resoluciones de exportación: el número es el lado corto (720p, 1080p, 2K, 4K). */
 export const RESOLUTIONS = [
@@ -345,44 +345,81 @@ export async function joinClips(blobs, { resolution = 'original', onProgress } =
 // ================================================================ exportación con edición
 
 /** ¿La edición no cambia nada respecto a unir los clips tal cual? (permite la copia directa) */
-export function isPlainEdit(edit, project) {
-  const clipsTouched = Object.values(project.clips || {}).some((c) => c.trimIn != null || c.trimOut != null);
+export function isPlainEdit(edit, timeline) {
+  const plain = (p) => {
+    const c = p.item;
+    return c.kind === 'video' && !c.asset && c.in <= 0.01 && c.out >= p.src.analysis.duration - 0.01 && c.speed === 1 && c.volume === 1 &&
+      c.look === 'natural' && !Object.values(c.adj).some(Boolean) && !c.flip && c.fit === 'cover' && !c.kf.length && !c.tr &&
+      !c.x && !c.y && c.s === 1 && !c.r && c.o === 1 && Object.values(c.anim).every((a) => a === 'none');
+  };
   return (
-    !edit.captions.on && !edit.autoTrim && edit.silence === 'off' && edit.zoom === 'off' &&
-    edit.transition === 'corte' && edit.format === 'auto' && !edit.overlays.length && !edit.logo.assetId &&
-    !edit.progress.on && !edit.music.assetId && !edit.voice.enhance && !edit.voice.gate &&
-    edit.voice.volume === 1 && !edit.cover.firstFrame && !clipsTouched
+    timeline.pieces.length > 0 && timeline.pieces.every(plain) && !(edit.captions.on && timeline.chunks.length) && edit.zoom === 'off' &&
+    edit.format === 'auto' && !edit.layers.length && !edit.audio.length && !edit.mainMuted && !edit.logo.assetId &&
+    !edit.progress.on && !edit.voice.enhance && !edit.voice.gate && edit.voice.volume === 1 && !edit.cover.firstFrame
   );
 }
 
-async function openTake(cache, take) {
-  if (!cache.has(take.id)) {
-    const input = new Input({ source: new BlobSource(take.blob), formats: ALL_FORMATS });
+async function openSource(cache, src) {
+  if (!cache.has(src.id)) {
+    const input = new Input({ source: new BlobSource(src.blob), formats: ALL_FORMATS });
     const video = await input.getPrimaryVideoTrack();
     const audio = await input.getPrimaryAudioTrack();
-    cache.set(take.id, { input, video, audio, t0: take.analysis?.t0 ?? (await input.getFirstTimestamp()) });
+    cache.set(src.id, { input, video, audio, t0: src.analysis?.t0 ?? (await input.getFirstTimestamp()) });
   }
-  return cache.get(take.id);
+  return cache.get(src.id);
 }
 
-/** Fotograma de una toma en un instante (relativo al inicio de la toma), como canvas. */
-export async function frameAt(take, rel, cache = new Map()) {
-  const inp = await openTake(cache, take);
+/** Fotograma de un vídeo en un instante (relativo a su inicio), como canvas. */
+export async function frameAt(src, rel, cache = new Map()) {
+  if (src.kind === 'image') return src.bitmap;
+  const inp = await openSource(cache, src);
+  if (!inp.video) return null;
   const sink = new CanvasSink(inp.video, { poolSize: 1 });
   const w = await sink.getCanvas(inp.t0 + Math.max(0, rel));
   return w?.canvas ?? null;
 }
 
+/** Miniaturas de un vídeo en los instantes pedidos (en orden). `onThumb(i, canvas)` */
+export async function thumbsFor(src, times, height, onThumb, signal) {
+  const inp = await openSource(new Map(), src);
+  if (!inp.video || !(await inp.video.canDecode())) return;
+  const k = height / inp.video.displayHeight;
+  const sink = new CanvasSink(inp.video, { width: even(inp.video.displayWidth * k), height: even(height), fit: 'fill' });
+  let i = 0;
+  for await (const w of sink.canvasesAtTimestamps(times.map((t) => inp.t0 + t))) {
+    if (signal?.aborted) return;
+    if (w) await onThumb(i, w.canvas);
+    i++;
+  }
+}
+
+const asFrame = (img) => (img ? { img, w: img.width, h: img.height } : null);
+
+/** Fotogramas de los vídeos superpuestos en `t`. */
+async function pipAt(edit, sources, t, cache) {
+  const pip = new Map();
+  for (const l of edit.layers) {
+    if (l.type !== 'video' || t < l.start || t >= l.end) continue;
+    const src = sources.get(l.assetId);
+    if (src) pip.set(l.id, asFrame(await frameAt(src, l.in + (t - l.start), cache)));
+  }
+  return pip;
+}
+
+/** Dibuja un instante cualquiera del vídeo editado. */
+export async function renderStill(ctx, W, H, { timeline, edit, images, sources, t, cache = new Map() }) {
+  await loadFonts();
+  const piece = pieceAt(timeline, t);
+  const frame = piece ? asFrame(await frameAt(piece.src, srcTime(piece, t), cache)) : null;
+  drawFrame(ctx, W, H, { t, piece, frame, timeline, edit, images, pip: await pipAt(edit, sources, t, cache), fx: new Fx() });
+}
+
 /** Dibuja la portada: el fotograma elegido con su título (si lo hay). */
-export async function renderCover(ctx, W, H, { timeline, edit, images, cache }) {
+export async function renderCover(ctx, W, H, { timeline, edit, images, sources, cache }) {
   const t = Math.min(edit.cover.time ?? 0, Math.max(0, timeline.duration - 0.05));
-  const piece = timeline.pieces.find((p) => t >= p.outStart && t < p.outEnd) || timeline.pieces[0];
-  const rel = piece.srcStart + (t - piece.outStart);
-  const src = await frameAt(piece.take, rel, cache);
-  drawFrame(ctx, W, H, {
-    source: src, srcW: src?.width, srcH: src?.height, t, piece, timeline,
-    edit: { ...edit, captions: { ...edit.captions, on: !edit.cover.title && edit.captions.on }, transition: 'corte' },
-    images,
+  await renderStill(ctx, W, H, {
+    timeline, images, sources, t, cache,
+    edit: { ...edit, captions: { ...edit.captions, on: !edit.cover.title && edit.captions.on } },
   });
   const title = edit.cover.title?.trim();
   if (title) {
@@ -418,26 +455,86 @@ export async function renderCover(ctx, W, H, { timeline, edit, images, cache }) 
   }
 }
 
+/** Lee fotogramas de un vídeo en instantes crecientes, decodificando una sola vez cada uno. */
+class FrameReader {
+  constructor(src, times) {
+    this.src = src;
+    this.times = times;
+    this.last = null;
+  }
+
+  async next(cache) {
+    if (this.src.kind === 'image') return this.src.bitmap;
+    if (!this.it) {
+      const inp = await openSource(cache, this.src);
+      if (!inp.video) return null;
+      const t0 = inp.t0;
+      const times = this.times;
+      this.it = new CanvasSink(inp.video, { poolSize: 3 }).canvasesAtTimestamps((function* () { for (const t of times) yield t0 + t; })());
+    }
+    const { value, done: end } = await this.it.next();
+    if (!end && value) this.last = value.canvas;
+    return this.last;
+  }
+
+  async close() {
+    await this.it?.return?.();
+  }
+}
+
+/** Tamaño del vídeo final. */
+export function exportDims(timeline, edit) {
+  const a = timeline.pieces[0]?.src.analysis;
+  return outputDims(a?.width || 1080, a?.height || 1920, edit.format, edit.resolution);
+}
+
+/** Audios de las pistas secundarias, decodificados y listos para mezclar. */
+async function loadClips(edit, sources, cache, duration, signal) {
+  const list = [
+    ...edit.audio.map((a) => ({ ...a, speed: 1 })),
+    ...edit.layers.filter((l) => l.type === 'video' && l.volume > 0).map((l) => ({ assetId: l.assetId, start: l.start, end: l.end, in: l.in, volume: l.volume })),
+  ];
+  const out = [];
+  for (const c of list) {
+    signal?.throwIfAborted();
+    const src = sources.get(c.assetId);
+    if (!src || !c.volume || c.start >= duration) continue;
+    const inp = await openSource(cache, src);
+    if (!inp.audio || !(await inp.audio.canDecode())) continue;
+    const total = src.analysis?.duration ?? (await inp.input.computeDuration());
+    const need = Math.min(c.end, duration) - c.start;
+    // En bucle se decodifica desde el principio y se gira para empezar en `in`.
+    if (c.loop && c.in + need > total) {
+      const pcm = await decodeRange(inp.audio, inp.t0, 0, total);
+      const k = Math.round(c.in * RATE) % pcm[0].length;
+      out.push({ ...c, pcm: k ? pcm.map((x) => { const y = new Int16Array(x.length); y.set(x.subarray(k)); y.set(x.subarray(0, k), x.length - k); return y; }) : pcm });
+    } else out.push({ ...c, loop: false, pcm: await decodeRange(inp.audio, inp.t0, c.in, Math.min(total, c.in + need)) });
+  }
+  return out;
+}
+
 /**
- * Exporta el vídeo final con toda la edición a MP4.
- * @param {{timeline, edit, images: Map, musicBlob: Blob|null, onProgress?: (p:number, stage:string)=>void}} o
+ * Exporta el vídeo final con toda la edición a MP4, a fotogramas por segundo constantes.
+ * @param {{timeline, edit, images: Map, sources: Map, signal?: AbortSignal, onProgress?: (p:number)=>void}} o
  */
-export async function exportEdited({ timeline, edit, images, musicBlob, onProgress }) {
+export async function exportEdited({ timeline, edit, images, sources, signal, onProgress }) {
   if (!timeline.pieces.length) throw new Error('No hay clips que exportar.');
+  await loadFonts();
   const cache = new Map();
-  const first = await openTake(cache, timeline.pieces[0].take);
-  const { width, height } = outputDims(first.video.displayWidth, first.video.displayHeight, edit.format, edit.resolution);
-  const bitrate = Math.round(width * height * 30 * 0.15);
+  const fps = edit.fps || 30;
+  const { width, height } = exportDims(timeline, edit);
+  const bitrate = Math.round(width * height * Math.max(30, fps) * 0.15);
   const vCodec = await pickVideoCodec(width, height, bitrate);
   const aCodec = (await ensureAac()) ? 'aac' : (await canEncodeAudio('opus')) ? 'opus' : null;
-  const lead = edit.cover.firstFrame ? 0.25 : 0;
+  const lead = edit.cover.firstFrame ? Math.round(0.25 * fps) / fps : 0;
+  const clips = aCodec ? await loadClips(edit, sources, cache, timeline.duration, signal) : [];
 
   const dest = await createTarget();
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: dest.fastStart }), target: dest.target });
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext('2d', { alpha: false });
   const vSource = new CanvasSource(canvas, { codec: vCodec, bitrate, keyFrameInterval: 2 });
-  output.addVideoTrack(vSource);
+  output.addVideoTrack(vSource, { frameRate: fps });
   let aSource = null;
   if (aCodec) {
     aSource = new AudioSampleSource({ codec: aCodec, bitrate: 192_000 });
@@ -445,19 +542,18 @@ export async function exportEdited({ timeline, edit, images, musicBlob, onProgre
   }
   await output.start();
 
-  const total = timeline.duration + lead;
   // Progreso conjunto: el audio y el vídeo se generan a la vez; manda el que vaya más atrasado.
   const progress = { audio: aSource ? 0 : 1, video: 0 };
-  const report = () => onProgress?.(Math.min(progress.audio, progress.video), 'video');
+  const report = () => onProgress?.(Math.min(progress.audio, progress.video));
 
   // Audio: mezcla por bloques de 1 s que van directos al codificador (memoria constante).
   const audioJob = (async () => {
     if (!aSource) return;
     await mixAudio({
-      timeline, edit, musicBlob, lead,
+      timeline, edit, clips, lead, signal,
       speech: speechOut(timeline),
-      openAudio: async (take) => {
-        const inp = await openTake(cache, take);
+      openAudio: async (src) => {
+        const inp = await openSource(cache, src);
         return inp.audio && (await inp.audio.canDecode()) ? { audio: inp.audio, t0: inp.t0 } : null;
       },
       onBlock: async (L, R, frame) => {
@@ -473,37 +569,68 @@ export async function exportEdited({ timeline, edit, images, musicBlob, onProgre
         report();
       },
     });
+    aSource.close();
   })();
 
   const videoJob = (async () => {
-    let lastTs = -1;
     if (lead) {
-      await renderCover(ctx, width, height, { timeline, edit, images, cache });
+      await renderCover(ctx, width, height, { timeline, edit, images, sources, cache });
       await vSource.add(0, lead);
-      lastTs = 0;
     }
-    for (const piece of timeline.pieces) {
-      const inp = await openTake(cache, piece.take);
-      const sink = new CanvasSink(inp.video, { poolSize: 2 });
-      for await (const frame of sink.canvases(inp.t0 + piece.srcStart, inp.t0 + piece.srcEnd)) {
-        const rel = frame.timestamp - inp.t0;
-        const tOut = piece.outStart + Math.max(0, rel - piece.srcStart);
-        if (tOut >= piece.outEnd) break;
-        drawFrame(ctx, width, height, {
-          source: frame.canvas, srcW: frame.canvas.width, srcH: frame.canvas.height,
-          t: tOut, piece, timeline, edit, images,
-        });
-        const ts = Math.max(lastTs + 1 / 240, lead + tOut);
-        lastTs = ts;
-        await vSource.add(ts, Math.min(frame.duration || 1 / 30, 0.1));
-        progress.video = Math.min(1, ts / total);
-        report();
+    const fx = new Fx(4096);
+    const total = Math.max(1, Math.round(timeline.duration * fps));
+    const at = (n) => (n + 0.001) / fps;
+    // Qué fotogramas de salida toca cada clip y cada vídeo superpuesto.
+    const framesIn = (a, b) => {
+      const list = [];
+      for (let n = Math.max(0, Math.ceil(a * fps - 0.001)); n < total && at(n) < b; n++) list.push(at(n));
+      return list;
+    };
+    const pips = new Map();
+    for (const l of edit.layers) {
+      const src = l.type === 'video' && sources.get(l.assetId);
+      if (src) pips.set(l.id, new FrameReader(src, framesIn(l.start, l.end).map((t) => l.in + (t - l.start))));
+    }
+    let frozen = null;
+    let piece = null;
+    let reader = null;
+    let lastImg = null;
+    for (let n = 0; n < total; n++) {
+      signal?.throwIfAborted();
+      const t = at(n);
+      const p = pieceAt(timeline, t);
+      if (p !== piece) {
+        // El último fotograma del clip anterior queda congelado para la transición.
+        frozen = null;
+        if (piece && p.item.tr && lastImg) {
+          const cv = new OffscreenCanvas(lastImg.width, lastImg.height);
+          cv.getContext('2d').drawImage(lastImg, 0, 0);
+          frozen = { ...asFrame(cv), piece };
+        }
+        await reader?.close();
+        piece = p;
+        reader = new FrameReader(p.src, framesIn(p.outStart, p.outEnd).map((x) => Math.min(p.srcEnd - 0.001, srcTime(p, x))));
       }
+      lastImg = await reader.next(cache);
+      const pip = new Map();
+      for (const l of edit.layers) if (pips.has(l.id) && t >= l.start && t < l.end) pip.set(l.id, asFrame(await pips.get(l.id).next(cache)));
+      drawFrame(ctx, width, height, { t, piece, frame: asFrame(lastImg), frozen, pip, timeline, edit, images, fx });
+      await vSource.add(lead + n / fps, 1 / fps);
+      progress.video = (n + 1) / total;
+      report();
     }
+    for (const r of [reader, ...pips.values()]) await r?.close();
+    vSource.close();
   })();
 
-  await Promise.all([videoJob, audioJob]);
+  try {
+    await Promise.all([videoJob, audioJob]);
+  } catch (err) {
+    await output.cancel().catch(() => {});
+    await Promise.allSettled([videoJob, audioJob]);
+    throw err;
+  }
   await output.finalize();
   const label = { avc: 'H.264', hevc: 'H.265', vp9: 'VP9', av1: 'AV1' }[vCodec];
-  return done(dest, `${label}${aCodec ? ' + ' + aCodec.toUpperCase() : ''}`, width, height);
+  return done(dest, `${label}${aCodec ? ' + ' + aCodec.toUpperCase() : ''} · ${fps} fps`, width, height);
 }
