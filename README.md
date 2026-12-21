@@ -5,13 +5,36 @@
 Teleprompter **sin límite de caracteres** que **graba clip a clip** y une los clips en el propio móvil.
 Es una app web instalable (PWA): funciona en Android y iPhone, sin servidores. Los vídeos no salen de tu dispositivo.
 
-## Interfaz
+## Editor multipista
 
-Oscura, al estilo de los editores de vídeo móviles: la cámara a pantalla completa con las herramientas en una
-columna a la derecha (Girar, Formato, Encuadre, Voz, Ajustes) y los botones de grabación abajo (Ensayar, Anterior,
-Grabar, Siguiente, Editar). El editor ocupa toda la pantalla: vista previa arriba, panel de la herramienta elegida
-y una barra de herramientas abajo (Clips, Subtítulos, Efectos, Audio, Elementos, Exportar), con «Exportar» también
-arriba a la derecha.
+Al abrir la app: **Nuevo vídeo** (elige vídeos y fotos y edítalos) o **Teleprompter** (escribe y grábate), y debajo tus
+proyectos. El editor tiene la vista previa arriba, la línea de tiempo en medio y las herramientas abajo.
+
+- **Línea de tiempo por capas**, con el cabezal fijo en el centro: pista principal, vídeos y fotos superpuestos, textos y
+  stickers, subtítulos y audio. Desliza para moverte, pellizca para ampliar, toca para seleccionar, tira de los bordes
+  para recortar y mantén pulsado para mover, cambiar de fila o reordenar. Hay imán con los cortes y el cabezal, y las
+  capas siguen a su clip cuando la pista principal cambia.
+- **Sobre la vista previa**: mueve con un dedo, amplía y gira con dos (o con el tirador), con guías al centro.
+- **Clips**: dividir, velocidad (0,25× a 4×, sin cambiar el tono), volumen, animaciones, 13 filtros, ajustes de color,
+  encuadre, silencios, tomas del teleprompter, congelar, espejo, separar audio, pasar a capa, duplicar.
+- **Textos**: 11 tipografías, estilos listos, color, fondo, contorno, sombra, máquina de escribir. **Stickers**.
+- **Fotogramas clave** (rombo): posición, tamaño, giro y opacidad animados en clips y capas.
+- **Transiciones**: toca el cuadradito entre dos clips (disolver, negro, destello, zoom, deslizar, subir, barrido, círculo).
+- **Audio**: varias pistas, música que baja cuando hablas, voz en off, efectos de sonido, fundidos, mejora de voz.
+- **Subtítulos**: del guion o creados con IA en el dispositivo (Whisper, el mismo motor que Subti); se corrige cada frase.
+- **Deshacer y rehacer**, formato, fondo, logo, barra de progreso, portada y exportación en MP4 hasta 4K a 24, 30 o 60 fps.
+- En ordenador: espacio (reproducir), S (dividir), Supr, Ctrl+Z / Ctrl+Mayús+Z, Ctrl+D, flechas, + y −, y arrastrar archivos.
+
+Los proyectos hechos con el editor anterior se convierten solos al abrirlos.
+
+| Archivo | Qué hace |
+|---|---|
+| `js/model.js` | Modelo de edición (pistas, capas, fotogramas clave, deshacer) y conversión de proyectos antiguos |
+| `js/tracks.js` | Línea de tiempo táctil dibujada en canvas (solo lo visible) |
+| `js/player.js` | Vista previa: dos reproductores que se turnan en los cortes, capas de vídeo y audio |
+| `js/render.js` | Dibuja cada fotograma; lo usan igual la vista previa y la exportación |
+| `js/export.js`, `js/audiomix.js` | Exportación a fps constantes y mezcla de todas las pistas |
+| `js/editor.js` | Herramientas, paneles y gestos sobre la vista previa |
 
 **Encuadre de la cámara** (botón «Encuadre» o ⚙ → Grabación):
 - **Amplio**: pide a la cámara su imagen completa (4:3, como su modo foto) sin recortes ni zoom del navegador y la
@@ -51,21 +74,7 @@ Además, al abrir la cámara se pone el zoom al mínimo que permita.
        enfoque manual, linterna).
      - **Grabación**: formato, resolución (720p, 1080p, 4K), 30/60 fps, calidad de compresión y limpieza del
        sonido (reducción de ruido, cancelación de eco, volumen automático).
-3. **Editar** (vista previa con todos los efectos, pestañas):
-   - **Clips**: varias tomas por fragmento (eliges la buena), recorte automático o manual con forma de onda,
-     **quitar silencios** (suave o fuerte, estilo TikTok), reordenar con ↑ ↓ y corregir el texto de cada clip.
-   - **Subtítulos automáticos**: salen de tu guion sincronizados con tu voz. Estilos Resaltado, Karaoke, Grande y
-     Clásico; letra, tamaño, posición, palabras por frase, mayúsculas y colores.
-   - **Efectos**: zoom alterno en cada corte o acercamiento progresivo, transiciones (fundido, destello, zoom) y
-     formato 9:16, 4:5, 1:1 o 16:9 con encuadre.
-   - **Audio**: música de fondo que baja sola cuando hablas, mejora de voz (ecualizador y compresor), silenciar el
-     ruido entre frases y volumen de la voz.
-   - **Elementos**: textos, emojis e imágenes que se arrastran sobre la vista previa, con su momento de inicio y
-     fin; logo o marca de agua en una esquina; barra de progreso.
-   - **Exportar**: resolución hasta 4K, portada con título (descargable en JPG o puesta al principio del vídeo) y
-     MP4 final, que se descarga o se comparte.
-4. **Proyectos**: en la pestaña Guion, el menú ⋯ crea vídeos nuevos, renombra, duplica el guion o borra. Cada
-   vídeo guarda su guion, sus tomas y su edición.
+3. **Editar**: ver «Editor multipista» arriba.
 
 ## Exportación
 
@@ -112,6 +121,3 @@ Luego, en el móvil: «Añadir a pantalla de inicio».
 ## Ideas para siguientes versiones
 
 - Reconocimiento de voz sin internet (p. ej. sherpa-onnx o Vosk en WebAssembly).
-- Subtítulos automáticos a partir del guion.
-- Varias tomas por fragmento, recortar el inicio y el final de cada clip, y música de fondo.
-- Varios proyectos o guiones.

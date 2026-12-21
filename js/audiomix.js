@@ -146,20 +146,121 @@ class Resampler {
   }
 }
 
+// ---------------------------------------------------------------- velocidad sin cambiar el tono
+
+/** Estira o encoge el audio (WSOLA): corta trozos de 40 ms y los empalma donde mejor encajan. */
+export class Stretch {
+  constructor(speed) {
+    this.speed = speed;
+    this.seq = Math.round(RATE * 0.04);
+    this.ov = Math.round(RATE * 0.01);
+    this.seek = Math.round(RATE * 0.012);
+    this.buf = [new Float32Array(0), new Float32Array(0)];
+    this.tail = null;
+    this.skip = 0; // resto fraccionario del avance
+    this.debt = 0;
+  }
+
+  /** @returns {[Float32Array, Float32Array]} */
+  run(L, R) {
+    const { seq, ov, seek } = this;
+    const [bL, bR] = this.buf.map((b, c) => {
+      const x = c ? R : L;
+      const out = new Float32Array(b.length + x.length);
+      out.set(b);
+      out.set(x, b.length);
+      return out;
+    });
+    const hop = seq - ov;
+    const max = Math.ceil(bL.length / this.speed) + seq * 2;
+    const oL = new Float32Array(max);
+    const oR = new Float32Array(max);
+    let n = 0;
+    let pos = this.debt; // a mucha velocidad el avance puede pasarse de lo recibido
+    while (pos + seek + seq < bL.length && n + hop <= max) {
+      let off = 0;
+      if (this.tail) {
+        // Desplazamiento con mejor correlación con el final del trozo anterior.
+        let best = -Infinity;
+        for (let o = 0; o < seek; o += 4) {
+          let c = 0;
+          let e = 1e-6;
+          for (let i = 0; i < ov; i += 4) {
+            const v = bL[pos + o + i];
+            c += v * this.tail[0][i];
+            e += v * v;
+          }
+          c /= Math.sqrt(e);
+          if (c > best) {
+            best = c;
+            off = o;
+          }
+        }
+      }
+      const p = pos + off;
+      for (let i = 0; i < hop; i++) {
+        if (this.tail && i < ov) {
+          const k = i / ov;
+          oL[n + i] = this.tail[0][i] * (1 - k) + bL[p + i] * k;
+          oR[n + i] = this.tail[1][i] * (1 - k) + bR[p + i] * k;
+        } else {
+          oL[n + i] = bL[p + i];
+          oR[n + i] = bR[p + i];
+        }
+      }
+      this.tail = [bL.slice(p + hop, p + seq), bR.slice(p + hop, p + seq)];
+      n += hop;
+      this.skip += hop * this.speed;
+      const adv = Math.floor(this.skip);
+      this.skip -= adv;
+      pos += adv;
+    }
+    this.debt = Math.max(0, pos - bL.length);
+    this.buf = [bL.slice(pos), bR.slice(pos)];
+    return [oL.subarray(0, n), oR.subarray(0, n)];
+  }
+}
+
+/**
+ * Decodifica un tramo de un archivo de audio (o del sonido de un vídeo) a 48 kHz estéreo, en 16 bits para
+ * que una canción entera no ocupe demasiada memoria.
+ */
+export async function decodeRange(track, t0, from, to) {
+  const n = Math.max(1, Math.ceil((to - from) * RATE));
+  const out = [new Int16Array(n), new Int16Array(n)];
+  let rs = null;
+  let at = -1;
+  for await (const { buffer, timestamp } of new AudioBufferSink(track).buffers(t0 + from, t0 + to)) {
+    rs ??= new Resampler(buffer.sampleRate);
+    if (at < 0) at = Math.round((timestamp - t0 - from) * RATE);
+    const c0 = buffer.getChannelData(0);
+    const res = rs.run(c0, buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : c0);
+    for (let c = 0; c < 2; c++) {
+      const x = res[c];
+      for (let i = Math.max(0, -at); i < x.length && at + i < n; i++) out[c][at + i] = Math.max(-1, Math.min(1, x[i])) * 32767;
+    }
+    at += res[0].length;
+    if (at >= n) break;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- mezcla
 
 /**
  * @param {object} o
- * @param {object} o.timeline línea de tiempo (pieces con take, srcStart, srcEnd, outStart, outEnd)
- * @param {object} o.edit edición (voice, music)
- * @param {Blob|null} o.musicBlob
+ * @param {object} o.timeline línea de tiempo (pieces con src, srcStart, srcEnd, outStart, outEnd, speed)
+ * @param {object} o.edit edición (voice, mainMuted)
+ * @param {{pcm:Int16Array[], start:number, end:number, volume:number, fadeIn:number, fadeOut:number, duck:boolean, loop:boolean}[]} o.clips
+ *   audios de las demás pistas, en tiempo de salida (sin contar `lead`)
  * @param {number} o.lead segundos de silencio al principio (portada)
  * @param {number[][]} o.speech tramos con voz en tiempo de salida (sin contar `lead`)
- * @param {(take:object)=>Promise<{audio:any, t0:number}>} o.openAudio
+ * @param {(src:object)=>Promise<{audio:any, t0:number}>} o.openAudio
+ * @param {AbortSignal} [o.signal]
  * @param {(L:Float32Array, R:Float32Array, frame:number)=>Promise<void>} o.onBlock recibe cada bloque terminado
  * @param {(p:number)=>void} [o.onProgress]
  */
-export async function mixAudio({ timeline, edit, musicBlob, lead, speech, openAudio, onBlock, onProgress }) {
+export async function mixAudio({ timeline, edit, clips = [], lead, speech, openAudio, onBlock, onProgress, signal }) {
   const total = timeline.duration + lead;
   const totalFrames = Math.max(1, Math.round(total * RATE));
   const speechAbs = speech.map(([a, b]) => [a + lead, b + lead]);
@@ -173,14 +274,7 @@ export async function mixAudio({ timeline, edit, musicBlob, lead, speech, openAu
   const gate = edit.voice.gate ? new Smoother(0.18, 0.012, 0.08) : null;
   const gateCursor = new IntervalCursor(speechAbs.map(([a, b]) => [a - 0.04, b + 0.08]));
 
-  // Música (decodificada a 48 kHz) con atenuación cuando hablas y fundido al final.
-  let music = null;
-  if (musicBlob) {
-    const ac = new OfflineAudioContext(2, 1, RATE);
-    const buf = await ac.decodeAudioData(await musicBlob.arrayBuffer());
-    music = [buf.getChannelData(0), buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)];
-  }
-  const base = edit.music.volume;
+  // Demás pistas: música, efectos, voz en off y sonido de los vídeos superpuestos.
   const merged = [];
   for (const [a, b] of speechAbs) {
     const last = merged[merged.length - 1];
@@ -188,8 +282,16 @@ export async function mixAudio({ timeline, edit, musicBlob, lead, speech, openAu
     else merged.push([a, b]);
   }
   const duckCursor = new IntervalCursor(merged.map(([a, b]) => [a - 0.15, b + 0.2]));
-  const duck = new Smoother(base, 0.3, 0.07);
-  const fadeOut = Math.min(1.5, total / 3);
+  const duck = new Smoother(1, 0.3, 0.07);
+  const tracks = clips.map((c) => ({
+    ...c,
+    f0: Math.round((c.start + lead) * RATE),
+    f1: Math.round((Math.min(c.end, timeline.duration) + lead) * RATE),
+    fi: Math.max(1, Math.round(Math.max(0.005, c.fadeIn || 0) * RATE)),
+    fo: Math.max(1, Math.round(Math.max(0.005, c.fadeOut || 0) * RATE)),
+  }));
+  const anyDuck = tracks.some((c) => c.duck);
+  const ducking = anyDuck ? new Float32Array(BLOCK) : null;
 
   const vol = edit.voice.volume;
   const L = new Float32Array(BLOCK);
@@ -210,20 +312,33 @@ export async function mixAudio({ timeline, edit, musicBlob, lead, speech, openAu
       const t = (blockStart + i) / RATE;
       let g = 1;
       if (gate) g = gate.step(gateCursor.inside(t) ? 1 : 0.18);
-      let vl = l[i] * g;
-      let vr = r[i] * g;
-      if (music) {
-        const m = edit.music.duck ? duck.step(duckCursor.inside(t) ? base * 0.3 : base) : base;
-        const fo = t > total - fadeOut ? Math.max(0, (total - t) / fadeOut) : 1;
-        const idx = (blockStart + i) % music[0].length;
-        vl += music[0][idx] * m * fo;
-        vr += music[1][idx] * m * fo;
+      l[i] *= g;
+      r[i] *= g;
+      if (ducking) ducking[i] = duck.step(duckCursor.inside(t) ? 0.3 : 1);
+    }
+    for (const c of tracks) {
+      const a = Math.max(c.f0, blockStart);
+      const b = Math.min(c.f1, blockStart + n);
+      const len = c.pcm[0].length;
+      for (let f = a; f < b; f++) {
+        let k = f - c.f0;
+        if (k >= len) {
+          if (!c.loop) break;
+          k %= len;
+        }
+        const i = f - blockStart;
+        const g = (c.volume * Math.min(1, (f - c.f0) / c.fi, (c.f1 - f) / c.fo) * (c.duck ? ducking[i] : 1)) / 32768;
+        l[i] += c.pcm[0][k] * g;
+        r[i] += c.pcm[1][k] * g;
       }
-      // Un poco de margen bajo 0 dB: el códec AAC puede pasarse ligeramente al comprimir.
-      l[i] = vl > 0.95 ? 0.95 : vl < -0.95 ? -0.95 : vl;
-      r[i] = vr > 0.95 ? 0.95 : vr < -0.95 ? -0.95 : vr;
+    }
+    // Un poco de margen bajo 0 dB: el códec AAC puede pasarse ligeramente al comprimir.
+    for (let i = 0; i < n; i++) {
+      l[i] = l[i] > 0.95 ? 0.95 : l[i] < -0.95 ? -0.95 : l[i];
+      r[i] = r[i] > 0.95 ? 0.95 : r[i] < -0.95 ? -0.95 : r[i];
     }
     // Se entregan copias: el búfer del bloque se reutiliza.
+    signal?.throwIfAborted();
     await onBlock(l.slice(), r.slice(), blockStart);
     blockStart += n;
     fill = 0;
@@ -257,9 +372,11 @@ export async function mixAudio({ timeline, edit, musicBlob, lead, speech, openAu
     const startF = Math.round((lead + piece.outStart) * RATE);
     const endF = Math.round((lead + piece.outEnd) * RATE);
     await padTo(startF);
-    const src = await openAudio(piece.take);
+    const gain = edit.mainMuted ? 0 : piece.item.volume;
+    const src = piece.item.kind === 'image' || !gain ? null : await openAudio(piece.src);
     if (src?.audio) {
       const fadeF = Math.min(Math.round(0.008 * RATE), Math.floor((endF - startF) / 4));
+      const stretch = piece.speed !== 1 ? new Stretch(piece.speed) : null;
       let resampler = null;
       let first = true;
       for await (const { buffer, timestamp } of new AudioBufferSink(src.audio).buffers(src.t0 + piece.srcStart, src.t0 + piece.srcEnd)) {
@@ -272,14 +389,18 @@ export async function mixAudio({ timeline, edit, musicBlob, lead, speech, openAu
         if (to <= from) continue;
         if (first) {
           // Si el audio empieza algo más tarde que el trozo, se rellena con silencio.
-          await padTo(startF + Math.max(0, Math.round((rel + from / sr - piece.srcStart) * RATE)));
+          await padTo(startF + Math.max(0, Math.round(((rel + from / sr - piece.srcStart) / piece.speed) * RATE)));
           first = false;
         }
         const c0 = buffer.getChannelData(0).subarray(from, to);
         const c1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1).subarray(from, to) : c0;
         let [oL, oR] = resampler.run(c0, c1);
+        if (stretch) [oL, oR] = stretch.run(oL, oR);
         let n = Math.min(oL.length, endF - written);
-        if (n <= 0) break;
+        if (n <= 0) {
+          if (stretch) continue; // aún llenando su búfer
+          break;
+        }
         if (oL === c0 || oR === c1) {
           oL = oL.slice(0, n);
           oR = oR.slice(0, n);
@@ -289,10 +410,10 @@ export async function mixAudio({ timeline, edit, musicBlob, lead, speech, openAu
           const fpos = written + i;
           const kIn = (fpos - startF) / fadeF;
           const kOut = (endF - fpos) / fadeF;
-          const k = Math.min(1, kIn, kOut);
-          if (k < 1) {
-            oL[i] *= Math.max(0, k);
-            oR[i] *= Math.max(0, k);
+          const k = Math.max(0, Math.min(1, kIn, kOut)) * gain;
+          if (k !== 1) {
+            oL[i] *= k;
+            oR[i] *= k;
           }
         }
         await append(oL, oR, n);

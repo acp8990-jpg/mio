@@ -1,11 +1,19 @@
 // Service worker: guarda la app para que funcione sin conexión.
-const CACHE = 'teleclip-v13';
+const CACHE = 'teleclip-v14';
 const ASSETS = [
   './',
   'index.html',
   'css/app.css',
+  'css/editor.css',
   'subti/fonts/manrope-latin-600-normal.woff2',
   'subti/fonts/manrope-latin-800-normal.woff2',
+  'subti/fonts/anton-latin-400-normal.woff2',
+  'subti/fonts/archivo-black-latin-400-normal.woff2',
+  'subti/fonts/bricolage-grotesque-latin-800-normal.woff2',
+  'subti/fonts/caveat-latin-700-normal.woff2',
+  'subti/fonts/dm-sans-latin-800-normal.woff2',
+  'subti/fonts/space-grotesk-latin-700-normal.woff2',
+  'subti/fonts/jetbrains-mono-latin-700-normal.woff2',
   'js/app.js',
   'js/storage.js',
   'js/export.js',
@@ -19,6 +27,10 @@ const ASSETS = [
   'js/render.js',
   'js/player.js',
   'js/editor.js',
+  'js/model.js',
+  'js/tracks.js',
+  'js/icons.js',
+  'js/sfx.js',
   'vendor/mediabunny.min.mjs',
   'vendor/mediabunny-aac-encoder.min.mjs',
   'manifest.webmanifest',
@@ -34,7 +46,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('teleclip-v') && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

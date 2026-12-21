@@ -108,7 +108,11 @@ export async function analyzeTake(blob) {
     for (let i = a; i < Math.max(a + 1, b); i++) m = Math.max(m, rms[i] || 0);
     wave.push(Math.min(1, m / (loud * 1.4 || 1)));
   }
-  return { t0, duration, speech, wave, width, height };
+  // Onda detallada para la línea de tiempo: 25 valores por segundo (0-255).
+  const peaks = new Uint8Array(Math.ceil(n / 2));
+  const top = sorted[Math.floor(sorted.length * 0.995)] || loud || 1;
+  for (let i = 0; i < n; i++) peaks[i >> 1] = Math.max(peaks[i >> 1], Math.min(255, (rms[i] / top) * 255));
+  return { t0, duration, speech, wave, peaks, width, height, hasAudio: !!audio };
 }
 
 // ---------------------------------------------------------------- tiempos de cada palabra
