@@ -25,6 +25,18 @@ proyectos. El editor tiene la vista previa arriba, la línea de tiempo en medio 
 - **Deshacer y rehacer**, formato, fondo, logo, barra de progreso, portada y exportación en MP4 hasta 4K a 24, 30 o 60 fps.
 - En ordenador: espacio (reproducir), S (dividir), Supr, Ctrl+Z / Ctrl+Mayús+Z, Ctrl+D, flechas, + y −, y arrastrar archivos.
 
+### Fluidez
+
+- **Copias ligeras** (`js/proxies.js`, `js/proxy-worker.js`): de los vídeos pesados (más de 1300 px, más de 35 fps o pocos
+  fotogramas clave) se hace en un hilo aparte una copia de 960 px con un fotograma clave cada medio segundo. Se usa solo
+  para editar; la exportación lee siempre el original. Se para mientras se reproduce, se desliza o se exporta, y se guarda
+  para la próxima vez. Hasta 12 minutos por vídeo.
+- **Saltos agrupados**: al deslizar solo hay una búsqueda en marcha y se atiende la última pedida, pintando cada
+  fotograma que llega. Si se salta lejos, se ve antes una miniatura.
+- **Tres reproductores** que se reutilizan, para no reabrir un vídeo reciente en cada corte.
+- **Se dibuja a los fps del vídeo**, no a los de la pantalla, y si el móvil no llega se baja la resolución de la vista
+  previa hasta pausar.
+
 Los proyectos hechos con el editor anterior se convierten solos al abrirlos.
 
 | Archivo | Qué hace |
@@ -32,6 +44,7 @@ Los proyectos hechos con el editor anterior se convierten solos al abrirlos.
 | `js/model.js` | Modelo de edición (pistas, capas, fotogramas clave, deshacer) y conversión de proyectos antiguos |
 | `js/tracks.js` | Línea de tiempo táctil dibujada en canvas (solo lo visible) |
 | `js/player.js` | Vista previa: dos reproductores que se turnan en los cortes, capas de vídeo y audio |
+| `js/proxies.js`, `js/proxy-worker.js` | Copias ligeras de los vídeos para editar con fluidez |
 | `js/render.js` | Dibuja cada fotograma; lo usan igual la vista previa y la exportación |
 | `js/export.js`, `js/audiomix.js` | Exportación a fps constantes y mezcla de todas las pistas |
 | `js/editor.js` | Herramientas, paneles y gestos sobre la vista previa |

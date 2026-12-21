@@ -1,5 +1,5 @@
 import {
-  listProjects, getProject, putProject, deleteProject, takesFor, putTake, deleteTake, uid, getAsset, putAsset,
+  listProjects, getProject, putProject, deleteProject, takesFor, putTake, deleteTake, uid, getAsset, putAsset, deleteAsset,
   loadJSON, saveJSON, loadText, requestPersistence,
 } from './storage.js';
 import { createEditor } from './editor.js';
@@ -1499,6 +1499,7 @@ function download(blob, name) {
 
 async function removeTake(take) {
   await deleteTake(take.id);
+  await deleteAsset(`px:${take.id}`); // su copia ligera, si la tenía
   const list = (state.takes.get(take.seg) || []).filter((t) => t.id !== take.id);
   if (list.length) state.takes.set(take.seg, list);
   else state.takes.delete(take.seg);
