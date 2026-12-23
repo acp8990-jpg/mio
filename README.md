@@ -1,6 +1,8 @@
 > **Nuevo:** [Subti](subti/), subtítulos animados automáticos (freemium). Ver `subti/README.md`.
 
-# TeleClip
+# Takevo
+
+> Antes se llamaba TeleClip. La base de datos, los ajustes y la caché conservan el nombre interno `teleclip`: si se cambia, los usuarios pierden sus proyectos.
 
 Teleprompter **sin límite de caracteres** que **graba clip a clip** y une los clips en el propio móvil.
 Es una app web instalable (PWA): funciona en Android y iPhone, sin servidores. Los vídeos no salen de tu dispositivo.
@@ -135,7 +137,7 @@ Luego, en el móvil: «Añadir a pantalla de inicio».
 
 - Reconocimiento de voz sin internet (p. ej. sherpa-onnx o Vosk en WebAssembly).
 
-## Protección de los vídeos (TeleClip y Subti)
+## Protección de los vídeos (Takevo y Subti)
 
 - `js/safety.js`: diario de grabación (cada trozo grabado se guarda al momento y se recupera si la app se cierra), tomas pendientes de Subti y formato del archivo de copia.
 - `js/safety-ui.js` y `css/safety.css`: avisos de la pantalla de inicio y panel «Copia de seguridad».

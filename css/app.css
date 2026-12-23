@@ -1,4 +1,4 @@
-/* TeleClip · interfaz oscura de editor móvil: negro de fondo, herramientas con icono y etiqueta,
+/* Takevo · interfaz oscura de editor móvil: negro de fondo, herramientas con icono y etiqueta,
    botón principal blanco y un acento cian. */
 
 @font-face { font-family: "Manrope"; src: url(../subti/fonts/manrope-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
@@ -13,7 +13,7 @@
   --text: #F7F7F8;
   --muted: #9A9AA6;
   --faint: #6C6C78;
-  --accent: #FF3B5C;      /* grabar */
+  --accent: #FF2D3F;      /* grabar */
   --accent-2: #20D5EC;    /* acento cian */
   --danger: #FF6B6B;
   --radius: 16px;
@@ -117,8 +117,7 @@ input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border: 0; bo
 /* ---------- guion ---------- */
 .top-bar { min-height: 52px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; }
-.brand-mark { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: #fff; color: #000; }
-.brand-mark svg { width: 20px; height: 20px; }
+.brand-mark { width: 34px; height: 34px; display: block; }
 .name-input {
   flex: 1; min-width: 0; background: transparent !important; padding: 8px !important; min-height: 40px !important;
   font-weight: 800 !important; font-size: 1rem; text-overflow: ellipsis;
@@ -134,9 +133,9 @@ input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border: 0; bo
 .new-card .ic svg { width: 24px; height: 24px; }
 .new-card b { font-size: 1.05rem; letter-spacing: -.02em; }
 .new-card small { color: var(--muted); font-weight: 600; font-size: .8rem; }
-.primary-card { background: linear-gradient(140deg, #20D5EC, #3B7BFF 85%); color: #fff; box-shadow: none; }
+.primary-card { background: #E0182C; color: #fff; box-shadow: none; }
 .primary-card .ic { background: #fff; color: #000; }
-.primary-card small { color: rgba(255, 255, 255, .85); }
+.primary-card small { color: #fff; }
 .home-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .home-list .empty { grid-column: 1 / -1; }
 .proj { position: relative; min-width: 0; }

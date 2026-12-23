@@ -1544,12 +1544,12 @@ async function removeTake(take) {
 }
 
 const fileBase = () =>
-  (state.project?.name || 'teleclip')
+  (state.project?.name || 'takevo')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/gi, '-')
     .replace(/^-|-$/g, '')
-    .toLowerCase() || 'teleclip';
+    .toLowerCase() || 'takevo';
 
 const editor = createEditor({
   getProject: () => state.project,
@@ -1587,7 +1587,7 @@ function toast(msg) {
 // ---------------------------------------------------------------- protección de los vídeos
 
 const safety = safetyPanel({
-  name: 'TeleClip', key: 'teleclip', ext: 'teleclip', toast,
+  name: 'Takevo', key: 'teleclip', ext: 'takevo', toast,
   count: async () => {
     let n = 0;
     for (const p of await listProjects()) if (!isBlank(p, (await takesFor(p.id)).length)) n++;
