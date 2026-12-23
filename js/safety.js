@@ -1,4 +1,4 @@
-// Protección de los vídeos, común a TeleClip y Subti:
+// Protección de los vídeos, común a Takevo y Subti:
 //  · Diario de grabación: cada trozo que sale del grabador se guarda al momento en el dispositivo. Si la app
 //    se cierra a mitad, al volver a abrirla se recupera la toma.
 //  · Tomas guardadas: Subti deja aquí las tomas del teleprompter hasta que pasan a un proyecto.

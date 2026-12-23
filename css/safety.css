@@ -1,4 +1,4 @@
-/* Avisos y panel de copia de seguridad (TeleClip y Subti) */
+/* Avisos y panel de copia de seguridad (Takevo y Subti) */
 .sf-banner { display: flex; align-items: stretch; margin: 0 0 16px; border-radius: 16px; background: var(--surface-2); text-align: left; }
 .sf-banner[hidden] { display: none; }
 .sf-banner button { border: 0; background: none; color: var(--text); font: inherit; box-shadow: none; cursor: pointer; }

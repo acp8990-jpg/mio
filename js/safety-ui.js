@@ -1,4 +1,4 @@
-// Avisos y panel «Copia de seguridad», comunes a TeleClip y Subti (estilos en css/safety.css).
+// Avisos y panel «Copia de seguridad», comunes a Takevo y Subti (estilos en css/safety.css).
 
 import { packBackup, unpackBackup, isIOS, isStandalone, isPersisted, freeSpace } from './safety.js';
 
@@ -81,7 +81,7 @@ export function safetyPanel(app) {
       const wait = dialog('Abriendo la copia…', n('p', {}, 'No cierres la app.'));
       try {
         const data = await unpackBackup(f);
-        if (data.app !== app.key) throw Object.assign(new Error(`Esa copia es de otra app (${data.app}).`), { friendly: true });
+        if (data.app !== app.key) throw Object.assign(new Error(`Esa copia es de otra app (${data.app === 'teleclip' ? 'Takevo' : 'Subti'}).`), { friendly: true });
         const total = await app.restore(data);
         app.toast(total === 1 ? 'Recuperado 1 proyecto' : `Recuperados ${total} proyectos`);
       } catch (err) {

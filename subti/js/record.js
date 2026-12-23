@@ -2,7 +2,7 @@
 // voz y tomas por partes (si te equivocas, repites solo esa parte). Al terminar, las tomas se unen y el
 // vídeo pasa a Subti para ponerle subtítulos con el texto exacto del guion.
 //
-// Reutiliza los módulos de TeleClip (cámara, corrección de color, fondo y seguimiento de voz) con la
+// Reutiliza los módulos de Takevo (cámara, corrección de color, fondo y seguimiento de voz) con la
 // interfaz de Subti.
 
 import { Camera, outputSize } from '../../js/camera.js';

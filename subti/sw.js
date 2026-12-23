@@ -1,5 +1,5 @@
 // Service worker: la app funciona sin conexión y recibe vídeos compartidos desde la galería.
-const CACHE = 'subti-v12';
+const CACHE = 'subti-v13';
 const ASSETS = [
   './', 'index.html', 'css/subti.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/main.js', 'js/captions.js', 'js/transcribe.js', 'js/worker.js', 'js/render.js', 'js/db.js', 'js/plan.js',
@@ -12,8 +12,9 @@ const ASSETS = [
   '../js/render.js', '../js/timeline.js', '../js/model.js', '../js/storage.js', '../js/safety.js', '../js/safety-ui.js', '../css/safety.css', '../js/audiomix.js',
 ];
 
+// «reload»: se descarga todo de nuevo. Con la caché del navegador se mezclarían archivos nuevos y antiguos.
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -55,7 +56,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req)
+      const network = fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res.ok) cache.put(req, res.clone());
           return res;

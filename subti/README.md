@@ -56,7 +56,7 @@ el tiempo para que no «baile». **Con efectos activos**, los fotogramas van dir
 en vez de a MediaRecorder; si algún móvil diera problemas, Ajustes → Cámara → Motor «Compatible» vuelve al método
 anterior.
 
-Reutiliza los módulos de TeleClip (`../js/camera.js`, `grade.js`, `segment.js`, `voice.js` y `export.js`).
+Reutiliza los módulos de Takevo (`../js/camera.js`, `grade.js`, `segment.js`, `voice.js` y `export.js`).
 
 ## Estilos
 
