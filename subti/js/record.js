@@ -10,6 +10,8 @@ import { ADJUST_DEFAULTS, PRESETS } from '../../js/grade.js';
 import { tokenize, ScriptMatcher, SpeechFollower, LevelFollower, speechSupported } from '../../js/voice.js';
 import { prefs, setPrefs } from './db.js';
 import { liveSupported, startLive, clearOldTakes } from './liverec.js';
+import { openJournal, recoverRecordings, keepTake, dropTake, keptTakes, askPersistence, freeSpace } from '../../js/safety.js';
+import { rescueDialog } from '../../js/safety-ui.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -61,7 +63,7 @@ const VOICE_LANGS = [
 const S = {
   set: { ...REC_DEFAULTS, ...prefs('rec', {}) },
   parts: [], // [{ text, words: [{text,norm}] }]
-  takes: new Map(), // índice de parte -> { blob, duration }
+  takes: new Map(), // índice de parte -> { id, text, blob, duration } (también guardadas en el dispositivo)
   cur: 0,
   camera: null,
   recorder: null,
@@ -162,12 +164,22 @@ export function openScript() {
 async function openCamera() {
   const parts = splitScript($('#scriptText').value);
   if (!parts.length) return;
-  // Si cambia el guion, las tomas anteriores ya no corresponden.
   const sig = parts.map((p) => p.text).join('\n§\n');
   if (sig !== S.sig) {
-    S.takes.clear();
-    clearOldTakes();
-    S.cur = 0;
+    // Si cambia el guion, se conservan las tomas de las partes que siguen igual.
+    const old = [...S.takes.values()];
+    const takes = new Map();
+    parts.forEach((p, i) => {
+      const k = old.findIndex((t) => t.text === p.text);
+      if (k >= 0) takes.set(i, old.splice(k, 1)[0]);
+    });
+    if (old.length && !confirm(old.length === 1
+      ? 'Has cambiado el texto de una parte ya grabada y su toma se borrará. ¿Seguir?'
+      : `Has cambiado el texto de ${old.length} partes ya grabadas y sus tomas se borrarán. ¿Seguir?`)) return;
+    for (const t of old) dropTake(t.id).catch(() => {});
+    S.takes = takes;
+    const missing = parts.findIndex((_, i) => !takes.has(i));
+    S.cur = Math.max(0, missing);
   }
   S.sig = sig;
   S.parts = parts;
@@ -427,8 +439,63 @@ async function countdown() {
   return ok;
 }
 
-function saveTake(part, blob, duration) {
-  S.takes.set(part, { blob, duration });
+/** Borra todas las tomas (ya están en un proyecto, o el usuario lo ha confirmado). */
+function discardTakes() {
+  for (const t of S.takes.values()) dropTake(t.id).catch(() => {});
+  S.takes.clear();
+}
+
+/** Diario de la toma: se va guardando mientras se graba. */
+const journalFor = (part, type) => openJournal(
+  { app: 'subti', type, text: S.parts[part].text },
+  () => S.toast('Casi sin espacio: para y guarda esta toma cuanto antes', 4500),
+);
+
+/** Recupera las tomas de la última vez y lo que se estuviera grabando al cerrarse la app. */
+export async function restoreTakes() {
+  clearOldTakes();
+  const res = await recoverRecordings('subti', async (rec, blob, duration) => {
+    const prev = (await keptTakes()).filter((t) => t.text === rec.text);
+    await keepTake({ id: rec.id, text: rec.text, blob, duration, remux: true, created: rec.startedAt });
+    for (const t of prev) await dropTake(t.id);
+  });
+  for (const { blob, rec } of res.unreadable) {
+    rescueDialog('Una grabación quedó a medias', 'La app se cerró mientras grababas y este navegador no puede abrir lo que se guardó. Puedes guardarlo y probar con otro reproductor.', blob, `Toma sin terminar.${rec.type.includes('mp4') ? 'mp4' : 'webm'}`);
+  }
+  if (S.takes.size || S.recording) return { takes: 0, cut: 0 };
+  const kept = (await keptTakes()).sort((a, b) => a.created - b.created);
+  kept.forEach((t, i) => S.takes.set(i, t)); // se colocan en su parte al abrir la cámara (por el texto)
+  return { takes: kept.length, cut: res.saved.length };
+}
+
+/** Vuelve a la grabación que se quedó a medias. */
+export function resumeTakes() {
+  // Si el guion ya no está, se rehace con el texto de las tomas.
+  if (!$('#scriptText').value.trim()) {
+    $('#scriptText').value = [...S.takes.values()].map((t) => t.text).join('\n\n');
+    $('#scriptText').dispatchEvent(new Event('input'));
+  }
+  openScript();
+  openCamera();
+}
+
+async function saveTake(part, blob, duration, journal, remux = false) {
+  if (!blob.size) {
+    journal.done();
+    return S.toast('La cámara no ha dado imagen. Vuelve a grabar esta parte.', 4000);
+  }
+  const old = S.takes.get(part);
+  const take = { id: journal.id, text: S.parts[part].text, blob, duration, remux, created: Date.now() };
+  S.takes.set(part, take);
+  keepTake(take).then(() => {
+    journal.done();
+    if (old) dropTake(old.id).catch(() => {});
+    askPersistence();
+  }).catch((err) => {
+    console.error(err);
+    journal.keep();
+    rescueDialog('Casi sin espacio', 'Esta toma no cabe en el dispositivo y se perderá si cierras la app. Guárdala fuera por si acaso.', blob, `Toma ${part + 1}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`);
+  });
   haptic(20);
   renderPartNav();
   const next = S.cur + 1;
@@ -454,37 +521,52 @@ async function startRecording() {
 
   // Con efectos: fotogramas del canvas directos al codificador por hardware (WebCodecs), sin tirones.
   if (!direct && S.set.engine !== 'compat' && (await liveSupported(width, height, bitrate))) {
+    const journal = journalFor(part, 'video/mp4');
     try {
       const live = await startLive({
-        canvas: $('#recCanvas'), audioTrack: S.camera.audioTrack, fps: S.set.fps, bitrate, audioBitrate,
+        canvas: $('#recCanvas'), audioTrack: S.camera.audioTrack, fps: S.set.fps, bitrate, audioBitrate, onData: journal.add,
       });
       // cada fotograma dibujado (con sus efectos) va al codificador
       S.camera.onFrame = (when) => live.frame(when);
       live.failed.then((err) => {
         if (S.recorder?.live !== live) return;
         console.error(err);
-        S.toast('La grabación falló en este dispositivo. Prueba con menos resolución.', 4500);
-        stopRecording(true);
+        S.toast('La grabación se ha cortado. Guardo lo que hay; si se repite, prueba con menos resolución.', 5000);
+        stopRecording();
       });
       S.recorder = {
         live,
         part,
         async stop(discard) {
           if (S.camera) S.camera.onFrame = null;
-          if (discard) return live.cancel();
+          if (discard) {
+            await live.cancel();
+            return journal.done();
+          }
           const duration = (performance.now() - S.t0) / 1000;
           hint('Guardando la toma…');
           try {
             const blob = await live.stop();
             const fps = live.stats.frames / Math.max(0.1, duration);
             S.lastTake = { fps, dropped: live.stats.dropped };
-            saveTake(part, blob, duration);
+            saveTake(part, blob, duration, journal, true);
             if (fps < S.set.fps * 0.8) {
               setTimeout(() => S.toast(`La toma salió a ${Math.round(fps)} fps: este móvil va justo con el desenfoque. Prueba 720p en ⚙ → Cámara.`, 5000), 2300);
             }
           } catch (err) {
             console.error(err);
-            S.toast('No se pudo guardar la toma. Vuelve a grabarla.', 4000);
+            // El vídeo no se pudo cerrar bien: se usa lo que ya estaba guardado.
+            await journal.keep();
+            let saved = null;
+            await recoverRecordings('subti', async (rec, blob, secs) => {
+              await keepTake((saved = { id: rec.id, text: rec.text, blob, duration: secs, remux: true, created: rec.startedAt }));
+            }).catch((e) => console.error(e));
+            if (!saved) return S.toast('No se pudo guardar la toma. Vuelve a grabarla.', 4000);
+            const old = S.takes.get(part);
+            if (old) dropTake(old.id).catch(() => {});
+            S.takes.set(part, saved);
+            renderPartNav();
+            S.toast(`Se han salvado ${fmt(saved.duration)} de la toma.`, 4000);
           }
         },
       };
@@ -492,6 +574,7 @@ async function startRecording() {
       return;
     } catch (err) {
       console.warn('Grabación por hardware no disponible, uso MediaRecorder', err);
+      journal.done();
     }
   }
 
@@ -510,20 +593,27 @@ async function startRecording() {
     console.error(err);
     return S.toast('No se pudo empezar a grabar');
   }
-  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  rec.onstop = () => {
-    if (!direct) S.camera.releaseStream(recStream);
-    if (rec.discard) return;
-    const blob = new Blob(chunks, { type: (rec.mimeType || mime || 'video/webm').split(';')[0] });
-    saveTake(part, blob, (performance.now() - S.t0) / 1000);
+  const journal = journalFor(part, (rec.mimeType || mime || 'video/webm').split(';')[0]);
+  rec.ondataavailable = (e) => {
+    if (!e.data.size) return;
+    chunks.push(e.data);
+    journal.add(e.data);
   };
-  S.recorder = {
+  rec.onstop = () => {
+    if (S.recorder === current) stopRecording(); // se ha parado sola: la cámara se cortó
+    if (!direct) S.camera.releaseStream(recStream);
+    if (rec.discard) return journal.done();
+    const blob = new Blob(chunks, { type: (rec.mimeType || mime || 'video/webm').split(';')[0] });
+    saveTake(part, blob, (performance.now() - S.t0) / 1000, journal);
+  };
+  const current = {
     part,
     stop(discard) {
       rec.discard = discard;
       if (rec.state !== 'inactive') rec.stop();
     },
   };
+  S.recorder = current;
   beginRecording();
   rec.start(1000);
 }
@@ -536,6 +626,7 @@ function beginRecording() {
   $('#rec').classList.add('recording');
   startFollowing();
   haptic(15);
+  freeSpace().then((free) => free != null && free < 300e6 && S.toast('Queda poco espacio en el dispositivo: haz tomas cortas.', 4000));
 }
 
 function stopRecording(discard = false) {
@@ -607,10 +698,16 @@ async function finish() {
   if (!order.length) return;
   S.closeSheet('#partsSheet');
   const blobs = order.map((i) => S.takes.get(i).blob);
+  const remux = order.some((i) => S.takes.get(i).remux);
   const script = order.map((i) => S.parts[i].text).join('\n\n');
   stopCamera();
   const segs = order.map((i) => ({ text: S.parts[i].text, duration: S.takes.get(i).duration }));
-  await S.onDone({ blobs, script, segs, lang: S.set.voiceLang.split('-')[0] });
+  // Las tomas se borran solo cuando el proyecto ya está guardado.
+  const saved = () => {
+    discardTakes();
+    S.sig = null;
+  };
+  await S.onDone({ blobs, script, segs, remux, saved, lang: S.set.voiceLang.split('-')[0] });
 }
 
 // ================================================================ eventos
@@ -647,7 +744,7 @@ function bindCameraUi() {
     selectPart(S.cur + 1);
   });
   $('#recClose').addEventListener('click', () => {
-    if (S.takes.size && !confirm('¿Salir? Las tomas grabadas se mantienen mientras no cambies el guion.')) return;
+    if (S.takes.size && !confirm('¿Salir? Tus tomas se quedan guardadas para seguir luego.')) return;
     stopRehearse();
     stopCamera();
     S.show('#script');
@@ -661,7 +758,7 @@ function bindCameraUi() {
   $('#recRatio').addEventListener('click', () => {
     haptic();
     if (S.takes.size && !confirm('Cambiar el formato borra las tomas grabadas. ¿Seguir?')) return;
-    S.takes.clear();
+    discardTakes();
     renderPartNav();
     S.set.orientation = S.set.orientation === 'vertical' ? 'horizontal' : 'vertical';
     save();
@@ -838,7 +935,7 @@ function onChange(k) {
   if (['preset', 'adjust', 'bgMode'].includes(k)) renderCamInfo();
   if (['orientation', 'quality', 'fps', 'noiseSuppression', 'echoCancellation', 'autoGainControl'].includes(k)) {
     if (k === 'orientation') {
-      S.takes.clear();
+      discardTakes();
       renderPartNav();
     }
     startCamera();

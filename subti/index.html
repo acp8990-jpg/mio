@@ -16,6 +16,7 @@
   <link rel="preload" href="fonts/manrope-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/manrope-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/subti.css">
+  <link rel="stylesheet" href="../css/safety.css">
   <script type="importmap">{ "imports": { "mediabunny": "../vendor/mediabunny.min.mjs" } }</script>
   <script type="module" src="js/main.js"></script>
 </head>
@@ -61,6 +62,8 @@
       <button class="pro-pill" data-open-pro><svg><use href="#i-spark"/></svg><span id="proPillLabel">Pro</span></button>
     </header>
 
+    <div id="homeSafe" class="sf-banner" hidden></div>
+
     <section class="hero">
       <h1>Subtítulos que <span class="grad">enganchan</span>, en&nbsp;un&nbsp;toque.</h1>
       <p class="lead">Automáticos, en español y animados palabra a palabra. Tu vídeo nunca sale de tu móvil.</p>
@@ -91,6 +94,7 @@
       <h2>Tus proyectos</h2>
       <div id="recent" class="recent-grid"></div>
     </section>
+    <button id="homeBackup" class="sf-link" type="button">Copia de seguridad</button>
   </main>
 
   <!-- ============ PROCESANDO ============ -->

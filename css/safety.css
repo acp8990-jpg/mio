@@ -1,0 +1,21 @@
+/* Avisos y panel de copia de seguridad (TeleClip y Subti) */
+.sf-banner { display: flex; align-items: stretch; margin: 0 0 16px; border-radius: 16px; background: var(--surface-2); text-align: left; }
+.sf-banner[hidden] { display: none; }
+.sf-banner button { border: 0; background: none; color: var(--text); font: inherit; box-shadow: none; cursor: pointer; }
+.sf-banner .sf-main { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 2px; padding: 13px 4px 13px 16px; text-align: left; height: auto; }
+.sf-banner b { font-size: .98rem; line-height: 1.25; }
+.sf-banner span { color: var(--muted); font-size: .88rem; line-height: 1.35; font-weight: 600; white-space: normal; }
+.sf-banner .sf-x { flex: none; width: 48px; font-size: 1.5rem; color: var(--muted); padding: 0; }
+.sf-dlg { width: min(460px, 100% - 24px); max-height: calc(100dvh - 32px); overflow: auto; margin: auto; padding: 22px 20px; border: 0; border-radius: 22px; background: var(--surface); color: var(--text); font: inherit; }
+.sf-dlg::backdrop { background: rgba(0, 0, 0, .65); }
+.sf-dlg h2 { margin: 0 0 10px; font-size: 1.25rem; line-height: 1.2; }
+.sf-dlg p, .sf-dlg ol { margin: 0 0 14px; font-size: .98rem; line-height: 1.5; font-weight: 600; }
+.sf-dlg ol { padding-left: 1.3em; }
+.sf-dlg li + li { margin-top: 6px; }
+.sf-dlg .sf-dim { color: var(--muted); font-size: .88rem; }
+.sf-btn { display: block; width: 100%; min-height: 50px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 14px; background: var(--surface-3); color: var(--text); font: inherit; font-weight: 800; cursor: pointer; }
+.sf-btn.main { background: #fff; color: #000; }
+.sf-btn.plain { background: none; color: var(--muted); }
+.sf-btn:disabled { opacity: .6; }
+.sf-link { display: block; margin: 22px auto 8px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: inherit; font-size: .92rem; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.sf-file { position: fixed; opacity: 0; pointer-events: none; }

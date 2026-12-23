@@ -134,3 +134,9 @@ Luego, en el móvil: «Añadir a pantalla de inicio».
 ## Ideas para siguientes versiones
 
 - Reconocimiento de voz sin internet (p. ej. sherpa-onnx o Vosk en WebAssembly).
+
+## Protección de los vídeos (TeleClip y Subti)
+
+- `js/safety.js`: diario de grabación (cada trozo grabado se guarda al momento y se recupera si la app se cierra), tomas pendientes de Subti y formato del archivo de copia.
+- `js/safety-ui.js` y `css/safety.css`: avisos de la pantalla de inicio y panel «Copia de seguridad».
+- En iPhone, la app instalada no comparte los datos con Safari: para pasar los proyectos hay que guardar una copia y abrirla desde la app instalada.
