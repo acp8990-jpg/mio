@@ -3,7 +3,9 @@ import {
 } from './captions.js';
 import { extractAudio, transcribe, cancelTranscription } from './transcribe.js';
 import { probe, exportVideo, thumbnail } from './render.js';
-import { initRecorder, openScript, alignToScript, scriptTiming } from './record.js';
+import { initRecorder, restoreTakes, resumeTakes, openScript, alignToScript, scriptTiming } from './record.js';
+import { askPersistence } from '../../js/safety.js';
+import { safetyPanel } from '../../js/safety-ui.js';
 import { saveProject, getProject, deleteProject, listProjects, prefs, setPrefs } from './db.js';
 import {
   isPro, proStatus, startTrial, trialUsed, markTrialUsed, PRICES, FREE, LEMON, paymentsReady, checkoutUrl,
@@ -112,7 +114,10 @@ for (const sh of $$('.sheet')) {
 function show(screen) {
   for (const s of ['#home', '#processing', '#editor', '#script', '#rec']) $(s).hidden = s !== screen;
   if (screen !== '#home') stopDemo();
-  else startDemo();
+  else {
+    startDemo();
+    safety.refresh();
+  }
 }
 
 // ================================================================ Pro
@@ -449,7 +454,7 @@ $('#setupGo').addEventListener('click', () => {
 // ================================================================ transcribir
 
 let cancelled = false;
-async function startTranscription({ file, info, thumb, script = '', language = null, segs = null }) {
+async function startTranscription({ file, info, thumb, script = '', language = null, segs = null, saved = null }) {
   cancelled = false;
   show('#processing');
   $('#procBg').style.backgroundImage = thumb ? `url(${URL.createObjectURL(thumb)})` : '';
@@ -530,8 +535,11 @@ async function startTranscription({ file, info, thumb, script = '', language = n
   };
   try {
     await saveProject(project);
+    saved?.();
+    askPersistence();
   } catch (err) {
     console.warn('No se pudo guardar el proyecto', err);
+    toast('No hay espacio para guardar el proyecto: expórtalo antes de cerrar la app.', 5000);
   }
   haptic(25);
   openEditor(project);
@@ -1273,7 +1281,7 @@ initRecorder({
   toast,
   openSheet,
   closeSheet,
-  onDone: async ({ blobs, script, lang, segs }) => {
+  onDone: async ({ blobs, script, lang, segs, remux, saved }) => {
     cancelled = false;
     show('#processing');
     $('#procBg').style.backgroundImage = '';
@@ -1283,7 +1291,8 @@ initRecorder({
     let file;
     try {
       const { joinClips } = await import('../../js/export.js');
-      const res = blobs.length === 1 && blobs[0].type === 'video/mp4'
+      // Lo grabado por fragmentos se vuelve a empaquetar: así cualquier reproductor lo abre y avanza bien.
+      const res = blobs.length === 1 && blobs[0].type === 'video/mp4' && !remux
         ? { blob: blobs[0] }
         : await joinClips(blobs, { onProgress: (p) => setRing(p, false) });
       const stamp = new Date().toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -1305,9 +1314,36 @@ initRecorder({
       return;
     }
     const thumb = await thumbnail(file, Math.min(1, info.duration / 2)).catch(() => null);
-    startTranscription({ file, info, thumb, script, language: lang, segs });
+    startTranscription({ file, info, thumb, script, language: lang, segs, saved });
   },
 });
+
+// ================================================================ protección de los vídeos
+
+const safety = safetyPanel({
+  name: 'Subti', key: 'subti', ext: 'subti', toast,
+  count: async () => (await listProjects()).length,
+  collect: async () => ({ app: 'subti', v: 1, projects: await Promise.all((await listProjects()).map((p) => getProject(p.id))) }),
+  restore: async (data) => {
+    const names = new Set((await listProjects()).map((p) => p.name));
+    for (const p of data.projects) {
+      // Identificador nuevo: abrir una copia nunca pisa lo que ya hay.
+      await saveProject({ ...p, id: crypto.randomUUID?.() || String(Date.now() + Math.random()), name: names.has(p.name) ? `${p.name} (copia)` : p.name });
+    }
+    return data.projects.length;
+  },
+  changed: () => renderRecent(),
+});
+$('#homeBackup').addEventListener('click', () => safety.open());
+restoreTakes().then(({ takes, cut }) => {
+  if (takes) {
+    safety.recovered({
+      title: cut ? 'Hemos recuperado tu grabación' : 'Tienes una grabación a medias',
+      text: `${takes === 1 ? '1 toma guardada' : `${takes} tomas guardadas`}. Toca para seguir donde lo dejaste.`,
+      open: resumeTakes,
+    });
+  }
+}).catch((err) => console.warn('Sin diario de grabación', err)).then(() => safety.mount($('#homeSafe')));
 
 // ================================================================ arranque
 

@@ -1,7 +1,9 @@
 import {
-  listProjects, getProject, putProject, deleteProject, takesFor, putTake, deleteTake, uid, getAsset, putAsset, deleteAsset,
+  listProjects, getProject, putProject, deleteProject, takesFor, putTake, deleteTake, uid, getAsset, putAsset, deleteAsset, assetsFor,
   loadJSON, saveJSON, loadText, requestPersistence,
 } from './storage.js';
+import { openJournal, recoverRecordings, askPersistence, freeSpace, remapIds } from './safety.js';
+import { safetyPanel, rescueDialog } from './safety-ui.js';
 import { createEditor } from './editor.js';
 import { icon, h } from './icons.js';
 import { Camera, outputSize } from './camera.js';
@@ -333,7 +335,10 @@ function showView(name) {
   if (name === 'clips') ready = editor.show();
   else editor.hide();
   if (name === 'script') renderSegPreview();
-  if (name === 'home') renderHome();
+  if (name === 'home') {
+    renderHome();
+    safety.refresh();
+  }
   window.scrollTo(0, 0);
   return ready;
 }
@@ -1322,6 +1327,12 @@ async function runCountdown(seconds) {
   return ok;
 }
 
+/** Avisa si queda poco sitio para grabar (la grabación sigue siendo posible). */
+async function warnLowSpace() {
+  const free = await freeSpace();
+  if (free != null && free < 300e6) toast('Queda poco espacio en el dispositivo: haz tomas cortas o borra proyectos');
+}
+
 async function startRecording() {
   if (cameraOpening) await cameraOpening.catch(() => {});
   if (!camera.stream) await startCamera();
@@ -1352,12 +1363,23 @@ async function startRecording() {
   });
   const seg = state.current;
   const text = state.segments[seg];
-  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  // Cada segundo grabado se guarda ya en el dispositivo: si la app se cierra, la toma se recupera al volver.
+  const journal = openJournal({
+    app: 'teleclip', type: rec.mimeType || mime || 'video/webm', projectId: state.project.id, projectName: state.project.name,
+    seg, text, width: br.width, height: br.height,
+  }, () => toast('Casi sin espacio: para y guarda esta toma cuanto antes'));
+  rec.ondataavailable = (e) => {
+    if (!e.data.size) return;
+    chunks.push(e.data);
+    journal.add(e.data);
+  };
   let finished;
   state.saving = new Promise((r) => (finished = r));
   let startedAt = 0;
   rec.onstart = () => (startedAt = performance.now());
   rec.onstop = async () => {
+    // Se ha parado sola (la cámara se cortó, entró una llamada…): se guarda lo que haya.
+    if (state.recorder === rec) stopRecording();
     camera.releaseStream(recStream);
     const duration = (performance.now() - (startedAt || state.recStart)) / 1000;
     const type = rec.mimeType || mime || 'video/webm';
@@ -1366,8 +1388,16 @@ async function startRecording() {
       id: uid(), projectId: state.project.id, seg, blob, mime: type, duration,
       createdAt: Date.now(), width: br.width, height: br.height, text,
     };
+    if (!blob.size) {
+      await journal.done();
+      toast('La cámara no ha dado imagen. Vuelve a grabar esta parte');
+      finished();
+      return;
+    }
     try {
       await putTake(take);
+      journal.done();
+      askPersistence();
       if (!state.takes.has(seg)) state.takes.set(seg, []);
       state.takes.get(seg).push(take);
       // La toma nueva pasa a ser la elegida para ese fragmento.
@@ -1378,7 +1408,9 @@ async function startRecording() {
       afterClipSaved(seg);
     } catch (err) {
       console.error(err);
-      toast('No se pudo guardar el clip (¿almacenamiento lleno?)');
+      journal.keep();
+      const ext = type.includes('mp4') ? 'mp4' : 'webm';
+      rescueDialog('No cabe en la app', 'El dispositivo se ha quedado sin espacio. Guarda esta toma en tu galería o en Archivos para no perderla y borra algún proyecto antes de seguir.', blob, `Toma ${seg + 1}.${ext}`);
     } finally {
       finished();
     }
@@ -1393,6 +1425,7 @@ async function startRecording() {
     $('recTimer').textContent = fmtTime((performance.now() - state.recStart) / 1000);
   }, 250);
   startFollowing();
+  warnLowSpace();
 }
 
 function stopRecording() {
@@ -1402,8 +1435,9 @@ function stopRecording() {
   state.recording = false;
   $('recBtn').classList.remove('recording');
   $('recTimer').hidden = true;
-  if (state.recorder?.state !== 'inactive') state.recorder?.stop();
+  const rec = state.recorder;
   state.recorder = null;
+  if (rec && rec.state !== 'inactive') rec.stop();
 }
 
 function afterClipSaved(seg) {
@@ -1545,10 +1579,82 @@ function toast(msg) {
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), 2600);
+  toastTimer = setTimeout(() => (el.hidden = true), Math.max(2600, msg.length * 55));
 }
 
 // ---------------------------------------------------------------- arranque
+
+// ---------------------------------------------------------------- protección de los vídeos
+
+const safety = safetyPanel({
+  name: 'TeleClip', key: 'teleclip', ext: 'teleclip', toast,
+  count: async () => {
+    let n = 0;
+    for (const p of await listProjects()) if (!isBlank(p, (await takesFor(p.id)).length)) n++;
+    return n;
+  },
+  collect: async () => {
+    await flushProject();
+    const projects = [];
+    for (const p of await listProjects()) {
+      const takes = await takesFor(p.id);
+      if (isBlank(p, takes.length)) continue;
+      // Las copias ligeras se vuelven a crear solas: no hace falta llevarlas.
+      projects.push({ project: p, takes, assets: (await assetsFor(p.id)).filter((a) => a.kind !== 'proxy') });
+    }
+    return { app: 'teleclip', v: 1, projects };
+  },
+  restore: async (data) => {
+    const names = new Set((await listProjects()).map((p) => p.name));
+    for (const old of data.projects) {
+      // Identificadores nuevos: abrir una copia nunca pisa lo que ya hay.
+      const ids = new Map([old.project, ...old.takes, ...old.assets].map((x) => [x.id, uid()]));
+      const { project, takes, assets } = remapIds(old, ids);
+      if (names.has(project.name)) project.name += ' (copia)';
+      try {
+        for (const t of takes) await putTake(t);
+        for (const a of assets) await putAsset(a);
+        await putProject(project);
+      } catch (err) {
+        await deleteProject(project.id).catch(() => {});
+        throw err;
+      }
+    }
+    return data.projects.length;
+  },
+  changed: () => renderHome(),
+});
+$('homeBackup').addEventListener('click', () => safety.open());
+
+/** Tomas que se estaban grabando cuando la app se cerró. */
+async function recoverTakes() {
+  const res = await recoverRecordings('teleclip', async (rec, blob, duration) => {
+    let p = await getProject(rec.projectId);
+    if (!p) {
+      p = newProjectData('Grabación recuperada', rec.text);
+      p.id = rec.projectId;
+    }
+    await putTake({
+      id: rec.id, projectId: p.id, seg: rec.seg, blob, mime: rec.type, duration,
+      createdAt: rec.startedAt, width: rec.width, height: rec.height, text: rec.text,
+    });
+    p.clips = { ...p.clips, [rec.seg]: { ...p.clips?.[rec.seg], take: rec.id } };
+    await putProject(p);
+  });
+  for (const { rec, duration } of res.saved) {
+    safety.recovered({
+      title: 'Hemos recuperado tu grabación',
+      text: `La app se cerró mientras grababas «${rec.projectName}». Se han salvado ${fmtTime(duration)}. Toca para verla.`,
+      open: async () => {
+        await loadProject(rec.projectId);
+        showView('clips');
+      },
+    });
+  }
+  for (const { rec, blob } of res.unreadable) {
+    rescueDialog('Una grabación quedó a medias', 'La app se cerró mientras grababas y este navegador no puede abrir lo que se guardó. Puedes guardarlo y probar con otro reproductor.', blob, `Toma sin terminar.${rec.type.includes('mp4') ? 'mp4' : 'webm'}`);
+  }
+}
 
 async function init() {
   if (state.settings.bgMode == null) state.settings.bgMode = state.settings.bgBlur > 0 ? 'blur' : 'none';
@@ -1563,6 +1669,7 @@ async function init() {
   }
   buildImagePanel();
   applySettings();
+  await recoverTakes().catch((err) => console.warn('Sin diario de grabación', err));
   try {
     await loadProject(state.settings.projectId);
   } catch (err) {
@@ -1570,7 +1677,8 @@ async function init() {
     toast('No se pudo abrir el almacenamiento local');
   }
   await showView('home');
-  requestPersistence();
+  await requestPersistence();
+  safety.mount($('homeSafe'));
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

@@ -1,10 +1,10 @@
 // Grabación con efectos sin tirones: en vez de MediaRecorder sobre el canvas (que copia cada fotograma de la
 // GPU a la memoria y codifica como puede), los fotogramas del canvas van directos al codificador de vídeo
 // del móvil (WebCodecs) y se empaquetan en MP4 con Mediabunny. El audio del micrófono se codifica aparte,
-// sincronizado con el vídeo. Los vídeos largos se escriben en el almacenamiento privado del navegador.
+// sincronizado con el vídeo. Se entrega a trozos para poder guardarlo mientras se graba.
 
 import {
-  Output, Mp4OutputFormat, BufferTarget, StreamTarget, CanvasSource, MediaStreamAudioTrackSource,
+  Output, Mp4OutputFormat, StreamTarget, CanvasSource, MediaStreamAudioTrackSource,
   canEncodeVideo, canEncodeAudio,
 } from 'mediabunny';
 
@@ -34,22 +34,26 @@ async function audioCodec() {
   return aacReady;
 }
 
-async function target() {
-  try {
-    const root = await navigator.storage?.getDirectory?.();
-    if (root && typeof FileSystemFileHandle !== 'undefined' && 'createWritable' in FileSystemFileHandle.prototype) {
-      const handle = await root.getFileHandle(`take-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.mp4`, { create: true });
-      const writable = await handle.createWritable();
-      return { target: new StreamTarget(writable, { chunked: true }), fastStart: false, result: () => handle.getFile(), handle };
-    }
-  } catch (err) {
-    console.warn('OPFS no disponible: grabo en memoria', err);
-  }
-  const t = new BufferTarget();
-  return { target: t, fastStart: 'in-memory', result: async () => new Blob([t.buffer], { type: 'video/mp4' }) };
+/**
+ * El MP4 se escribe por fragmentos, siempre hacia delante: lo grabado hasta cada momento ya es un vídeo
+ * válido, así que `onData` puede ir guardándolo y recuperarlo si la app se cierra.
+ */
+function target(onData) {
+  const parts = [];
+  let end = 0;
+  const writable = new WritableStream({
+    write({ data, position }) {
+      if (position !== end) throw new Error('El vídeo no se está escribiendo en orden');
+      end += data.byteLength;
+      const blob = new Blob([data]);
+      parts.push(blob);
+      onData?.(blob);
+    },
+  });
+  return { target: new StreamTarget(writable), result: () => new Blob(parts, { type: 'video/mp4' }) };
 }
 
-/** Borra las tomas de sesiones anteriores guardadas en el almacenamiento privado. */
+/** Borra los archivos que dejaban en el almacenamiento privado las versiones anteriores. */
 export async function clearOldTakes(keep = new Set()) {
   try {
     const root = await navigator.storage?.getDirectory?.();
@@ -64,11 +68,11 @@ export async function clearOldTakes(keep = new Set()) {
  * Empieza a grabar el canvas. Hay que llamar a `frame()` justo después de dibujar cada fotograma.
  * Si el codificador va atrasado, ese fotograma se salta (mejor eso que acumular retraso y tirones).
  * Devuelve { frame(), stop(): Promise<Blob>, cancel(), failed: Promise<Error>, stats }.
- * @param {{canvas: HTMLCanvasElement, audioTrack?: MediaStreamTrack, fps: number, bitrate: number, audioBitrate: number}} o
+ * @param {{canvas: HTMLCanvasElement, audioTrack?: MediaStreamTrack, fps: number, bitrate: number, audioBitrate: number, onData?: (chunk: Blob) => void}} o
  */
-export async function startLive({ canvas, audioTrack, fps, bitrate, audioBitrate }) {
-  const dest = await target();
-  const output = new Output({ format: new Mp4OutputFormat({ fastStart: dest.fastStart }), target: dest.target });
+export async function startLive({ canvas, audioTrack, fps, bitrate, audioBitrate, onData }) {
+  const dest = target(onData);
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'fragmented' }), target: dest.target });
   // El navegador elige el codificador por hardware cuando lo hay.
   const video = new CanvasSource(canvas, { codec: 'avc', bitrate, keyFrameInterval: 2, latencyMode: 'realtime' });
   output.addVideoTrack(video, { frameRate: fps });
@@ -115,8 +119,7 @@ export async function startLive({ canvas, audioTrack, fps, bitrate, audioBitrate
     async stop() {
       closed = true;
       await Promise.race([output.finalize(), failed]);
-      const f = await dest.result();
-      return f.type === 'video/mp4' ? f : new Blob([f], { type: 'video/mp4' });
+      return dest.result();
     },
     async cancel() {
       closed = true;

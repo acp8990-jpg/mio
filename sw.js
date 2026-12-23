@@ -1,10 +1,11 @@
 // Service worker: guarda la app para que funcione sin conexión.
-const CACHE = 'teleclip-v15';
+const CACHE = 'teleclip-v16';
 const ASSETS = [
   './',
   'index.html',
   'css/app.css',
   'css/editor.css',
+  'css/safety.css',
   'subti/fonts/manrope-latin-600-normal.woff2',
   'subti/fonts/manrope-latin-800-normal.woff2',
   'subti/fonts/anton-latin-400-normal.woff2',
@@ -16,6 +17,8 @@ const ASSETS = [
   'subti/fonts/jetbrains-mono-latin-700-normal.woff2',
   'js/app.js',
   'js/storage.js',
+  'js/safety.js',
+  'js/safety-ui.js',
   'js/export.js',
   'js/audiomix.js',
   'js/camera.js',

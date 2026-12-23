@@ -1,5 +1,5 @@
 // Service worker: la app funciona sin conexión y recibe vídeos compartidos desde la galería.
-const CACHE = 'subti-v11';
+const CACHE = 'subti-v12';
 const ASSETS = [
   './', 'index.html', 'css/subti.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/main.js', 'js/captions.js', 'js/transcribe.js', 'js/worker.js', 'js/render.js', 'js/db.js', 'js/plan.js',
@@ -9,7 +9,7 @@ const ASSETS = [
   'fonts/jetbrains-mono-latin-700-normal.woff2',
   '../vendor/mediabunny.min.mjs', '../vendor/mediabunny-aac-encoder.min.mjs',
   'js/record.js', 'js/liverec.js', '../js/camera.js', '../js/grade.js', '../js/segment.js', '../js/segment-worker.js', '../js/voice.js', '../js/export.js',
-  '../js/render.js', '../js/timeline.js', '../js/model.js', '../js/storage.js', '../js/audiomix.js',
+  '../js/render.js', '../js/timeline.js', '../js/model.js', '../js/storage.js', '../js/safety.js', '../js/safety-ui.js', '../css/safety.css', '../js/audiomix.js',
 ];
 
 self.addEventListener('install', (e) => {
