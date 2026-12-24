@@ -1,14 +1,14 @@
-# Activar los pagos de Subti Pro (Lemon Squeezy)
+# Activar los pagos de Takevo Pro (Lemon Squeezy)
 
-Subti cobra con **Lemon Squeezy**. Es el «comerciante registrado» (*merchant of record*): cobra al cliente, calcula y
+Takevo cobra con **Lemon Squeezy**. Es el «comerciante registrado» (*merchant of record*): cobra al cliente, calcula y
 declara el IVA de cada país y te paga lo que queda. Tú no necesitas servidor ni gestionar el IVA europeo.
 Comisión aproximada: 5 % + 0,50 $ por venta; compruébala en su web.
 
 Cómo funciona para el cliente:
 
-1. En Subti pulsa **Suscribirme**. Se abre el pago de Lemon Squeezy en otra pestaña.
+1. En Takevo pulsa **Suscribirme**. Se abre el pago de Lemon Squeezy en otra pestaña.
 2. Paga y recibe una **clave de licencia**: en la página de confirmación y por email.
-3. Vuelve a Subti: el campo para pegar la clave ya está abierto. Pulsa **Activar** y ya es Pro.
+3. Vuelve a Takevo: el campo para pegar la clave ya está abierto. Pulsa **Activar** y ya es Pro.
 4. Si cancela o deja de pagar, la clave caduca y la app vuelve sola al plan gratis (se revisa cada 12 h).
 
 ## 1. Crear la tienda (≈15 min)
@@ -21,7 +21,7 @@ Cómo funciona para el cliente:
 
 **Products → New product**:
 
-- Nombre: `Subti Pro`
+- Nombre: `Takevo Pro`
 - Precio: **Subscription**. Crea dos variantes:
   - `Mensual`: 4,99 € cada mes
   - `Anual`: 29,99 € cada año
@@ -29,8 +29,8 @@ Cómo funciona para el cliente:
   - *Activation limit*: `3` (móvil, tablet y ordenador)
   - *License length*: que dure lo que la suscripción (sin caducidad propia)
 - En **Confirmation modal / Thank you**:
-  - *Button text*: `Volver a Subti`
-  - *Button link*: `https://acp8990-jpg.github.io/mio/subti/?compra=ok`
+  - *Button text*: `Volver a Takevo`
+  - *Button link*: `https://acp8990-jpg.github.io/mio/?compra=ok`
 
   Así, al terminar de pagar, la app se abre con el campo de la clave listo.
 - Publica el producto.
@@ -40,8 +40,8 @@ Cómo funciona para el cliente:
 | Dato | Dónde está |
 |---|---|
 | **ID de la tienda** | Settings → Stores: el número junto al nombre (`#12345`) |
-| **ID del producto** | Products → Subti Pro: el número de la URL (`/products/67890`) |
-| **Enlace de compra mensual** | Products → Subti Pro → Share → variante *Mensual* → Copy link |
+| **ID del producto** | Products → Takevo Pro: el número de la URL (`/products/67890`) |
+| **Enlace de compra mensual** | Products → Takevo Pro → Share → variante *Mensual* → Copy link |
 | **Enlace de compra anual** | Igual, con la variante *Anual* |
 | **Portal de cliente** | `https://TU-TIENDA.lemonsqueezy.com/billing` |
 
@@ -84,3 +84,8 @@ no necesita ninguna clave secreta. Si algún navegador bloquease esas llamadas, 
 - **Textos legales**: añade una página de condiciones y de privacidad (Lemon Squeezy pide enlaces a ellas).
 - **Límite conocido**: la prueba gratuita de 7 días se guarda en el navegador; alguien con conocimientos podría
   repetirla borrando los datos del sitio. Es lo normal en una web sin servidor y su impacto es pequeño.
+
+## Claves beta (gratis)
+
+En `subti/js/plan.js`, `BETA.keys` guarda la huella SHA-256 de cada clave (sin guiones, en mayúsculas), nunca la clave,
+porque el repositorio es público. Para anular una, borra su huella. `BETA.until` es la fecha en la que caducan todas.

@@ -4,6 +4,9 @@ import {
 } from './storage.js';
 import { openJournal, recoverRecordings, askPersistence, freeSpace, remapIds } from './safety.js';
 import { safetyPanel, rescueDialog } from './safety-ui.js';
+import { startCapture, canDirect } from './capture.js';
+import { moveFromSubti, convertSubti, saveConverted } from './from-subti.js';
+import { openPro, proLabel, pendingKey, refreshLicense, paymentsReady } from './pro.js';
 import { createEditor } from './editor.js';
 import { icon, h } from './icons.js';
 import { Camera, outputSize } from './camera.js';
@@ -26,6 +29,7 @@ const DEFAULTS = {
   orientation: 'vertical',
   fps: 30,
   bitrateLevel: 'high',
+  engine: 'compat', // con efectos: compat (MediaRecorder) | fast (WebCodecs)
   noiseSuppression: true,
   echoCancellation: true,
   autoGainControl: true,
@@ -314,6 +318,27 @@ $('homeFiles').addEventListener('change', async (e) => {
   await showView('clips');
   editor.importFiles(files);
 });
+$('homeCaptions').addEventListener('click', () => $('homeCapFile').click());
+$('homeCapFile').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) captionVideo(f);
+});
+async function captionVideo(file) {
+  await newProject(file.name?.replace(/\.[^.]+$/, '').slice(0, 60) || autoName());
+  await showView('clips');
+  editor.quickCaptions([file]);
+}
+
+function paintPro() {
+  $('homePro').textContent = proLabel();
+}
+const showPro = (reason, extra = {}) => openPro({ reason, toast, ...extra, onChange: () => {
+  paintPro();
+  extra.onChange?.();
+} });
+$('homePro').addEventListener('click', () => showPro());
+
 $('homePrompter').addEventListener('click', async () => {
   await newProject(autoName());
   showView('script');
@@ -413,7 +438,18 @@ function applySettings() {
   $('recInfo').textContent =
     `Se grabará a ${br.width}×${br.height} · ${s.fps} fps · ${(br.video / 1e6).toFixed(0)} Mbps (≈${Math.round(mbMin)} MB por minuto).`;
   camera.setAdjust(s.adjust);
+  $('modeInfo').textContent = directNow()
+    ? 'Ahora mismo: grabación directa de la cámara, la más nítida.'
+    : 'La grabación es directa, y más nítida, con el encuadre «Llenar» y sin estilos, ajustes ni fondo.';
   updateRotateHint();
+}
+
+/** ¿La próxima toma se puede grabar directamente de la cámara, sin procesar? */
+function directNow() {
+  const s = state.settings;
+  const a = { ...ADJUST_DEFAULTS, ...s.adjust };
+  const effects = (s.bgMode || 'none') !== 'none' || Object.keys(ADJUST_DEFAULTS).some((k) => a[k] !== ADJUST_DEFAULTS[k]);
+  return canDirect(camera, { effects, framing: framing(), ...outputSize(s.quality, s.orientation) });
 }
 
 function bindRange(id, key) {
@@ -455,6 +491,7 @@ bindSelect('countdownSel', 'countdown', { numeric: true });
 bindSelect('quality', 'quality', { numeric: true, onChange: reopenCamera });
 bindSelect('fps', 'fps', { numeric: true, onChange: reopenCamera });
 bindSelect('bitrateLevel', 'bitrateLevel');
+bindSelect('engine', 'engine');
 bindSelect('voiceLang', 'voiceLang');
 bindSelect('voiceMode', 'voiceMode', { onChange: restartVoiceIfActive });
 
@@ -921,6 +958,7 @@ async function openCameraNow() {
     state.focusLocked = false;
     syncFocusUi();
     if ((s.bgMode || 'none') !== 'none') applyBackground();
+    applySettings();
   } catch (err) {
     console.error(err);
     const el = $('camError');
@@ -1354,39 +1392,34 @@ async function startRecording() {
   }
 
   const br = bitrates();
-  const chunks = [];
-  const recStream = camera.recordStream();
-  const rec = new MediaRecorder(recStream, {
-    ...(mime ? { mimeType: mime } : {}),
-    videoBitsPerSecond: br.video,
-    audioBitsPerSecond: br.audio,
-  });
   const seg = state.current;
   const text = state.segments[seg];
-  // Cada segundo grabado se guarda ya en el dispositivo: si la app se cierra, la toma se recupera al volver.
-  const journal = openJournal({
-    app: 'teleclip', type: rec.mimeType || mime || 'video/webm', projectId: state.project.id, projectName: state.project.name,
-    seg, text, width: br.width, height: br.height,
-  }, () => toast('Casi sin espacio: para y guarda esta toma cuanto antes'));
-  rec.ondataavailable = (e) => {
-    if (!e.data.size) return;
-    chunks.push(e.data);
-    journal.add(e.data);
-  };
+  const direct = directNow();
+  const size = direct ? camera.nativeSize() : br;
+  let rec;
+  try {
+    rec = await startCapture({
+      camera, direct, engine: state.settings.engine, mime, fps: state.settings.fps, width: br.width, height: br.height, bitrate: br.video, audioBitrate: br.audio,
+      // Cada segundo grabado se guarda ya en el dispositivo: si la app se cierra, la toma se recupera al volver.
+      journal: (type) => openJournal({
+        app: 'teleclip', type, projectId: state.project.id, projectName: state.project.name, seg, text, width: size.width, height: size.height,
+      }, () => toast('Casi sin espacio: para y guarda esta toma cuanto antes')),
+    });
+  } catch (err) {
+    console.error(err);
+    $('recBtn').classList.remove('recording');
+    toast('No se pudo empezar a grabar');
+    return;
+  }
   let finished;
   state.saving = new Promise((r) => (finished = r));
-  let startedAt = 0;
-  rec.onstart = () => (startedAt = performance.now());
-  rec.onstop = async () => {
+  rec.done.then(async ({ blob, type, journal }) => {
     // Se ha parado sola (la cámara se cortó, entró una llamada…): se guarda lo que haya.
     if (state.recorder === rec) stopRecording();
-    camera.releaseStream(recStream);
-    const duration = (performance.now() - (startedAt || state.recStart)) / 1000;
-    const type = rec.mimeType || mime || 'video/webm';
-    const blob = new Blob(chunks, { type });
+    const duration = (performance.now() - state.recStart) / 1000;
     const take = {
       id: uid(), projectId: state.project.id, seg, blob, mime: type, duration,
-      createdAt: Date.now(), width: br.width, height: br.height, text,
+      createdAt: Date.now(), width: size.width, height: size.height, text,
     };
     if (!blob.size) {
       await journal.done();
@@ -1414,9 +1447,8 @@ async function startRecording() {
     } finally {
       finished();
     }
-  };
+  });
   state.recorder = rec;
-  rec.start(1000);
   state.recording = true;
   state.recStart = performance.now();
   $('recTimer').hidden = false;
@@ -1437,7 +1469,7 @@ function stopRecording() {
   $('recTimer').hidden = true;
   const rec = state.recorder;
   state.recorder = null;
-  if (rec && rec.state !== 'inactive') rec.stop();
+  rec?.stop();
 }
 
 function afterClipSaved(seg) {
@@ -1558,6 +1590,7 @@ const editor = createEditor({
   takes: () => state.takes,
   deleteTake: removeTake,
   openRecorder: (seg) => openRecorder(seg),
+  openPro: (reason, onChange) => showPro(reason, { onChange }),
   openScript: () => showView('script'),
   voiceLang: () => state.settings.voiceLang,
   toast: (m) => toast(m),
@@ -1604,8 +1637,17 @@ const safety = safetyPanel({
     }
     return { app: 'teleclip', v: 1, projects };
   },
+  accepts: ['subti'],
   restore: async (data) => {
     const names = new Set((await listProjects()).map((p) => p.name));
+    if (data.app === 'subti') {
+      for (const p of data.projects) {
+        const c = await convertSubti(p, uid());
+        if (names.has(p.name)) c.project.name += ' (copia)';
+        await saveConverted(c);
+      }
+      return data.projects.length;
+    }
     for (const old of data.projects) {
       // Identificadores nuevos: abrir una copia nunca pisa lo que ya hay.
       const ids = new Map([old.project, ...old.takes, ...old.assets].map((x) => [x.id, uid()]));
@@ -1656,6 +1698,22 @@ async function recoverTakes() {
   }
 }
 
+/** Vídeo recibido con «Compartir → Takevo» desde la galería (ver sw.js). */
+async function openShared() {
+  const c = await caches.open('takevo-share');
+  const res = await c.match('shared-video');
+  if (!res) return;
+  const blob = await res.blob();
+  await c.delete('shared-video');
+  const name = decodeURIComponent(res.headers.get('X-Name') || 'Vídeo.mp4');
+  await newProject(name.replace(/\.[^.]+$/, '').slice(0, 60));
+  await showView('clips');
+  editor.importFiles([new File([blob], name, { type: blob.type || 'video/mp4' })]);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && paymentsReady() && pendingKey() && !document.querySelector('dialog[open]')) showPro('', { keyMode: true });
+});
+
 async function init() {
   if (state.settings.bgMode == null) state.settings.bgMode = state.settings.bgBlur > 0 ? 'blur' : 'none';
   try {
@@ -1670,6 +1728,7 @@ async function init() {
   buildImagePanel();
   applySettings();
   await recoverTakes().catch((err) => console.warn('Sin diario de grabación', err));
+  const moved = await moveFromSubti().catch((err) => console.warn('Sin datos de Subti', err));
   try {
     await loadProject(state.settings.projectId);
   } catch (err) {
@@ -1679,6 +1738,24 @@ async function init() {
   await showView('home');
   await requestPersistence();
   safety.mount($('homeSafe'));
+  if (moved?.draft) {
+    safety.recovered({
+      title: 'Tienes una grabación de Subti a medias',
+      text: `${moved.draft.takes === 1 ? '1 toma guardada' : `${moved.draft.takes} tomas guardadas`}. Toca para seguir.`,
+      open: async () => {
+        await loadProject(moved.draft.id);
+        showView('script');
+      },
+    });
+  }
+  if (moved?.moved) toast(moved.moved === 1 ? 'Tu proyecto de Subti ya está en Takevo' : `Tus ${moved.moved} proyectos de Subti ya están en Takevo`);
+  if (moved?.failed) toast('Algún proyecto de Subti no cabe todavía. Sigue guardado: libera espacio y vuelve a abrir Takevo.');
+  paintPro();
+  refreshLicense().then(paintPro);
+  const q = new URLSearchParams(location.search);
+  if (q.has('compra')) showPro('¡Gracias por suscribirte! Pega la clave que te ha llegado por email.', { keyMode: true });
+  if (q.has('shared')) openShared().catch((err) => console.error(err));
+  if (q.has('compra') || q.has('shared') || q.has('desde')) history.replaceState(null, '', location.pathname);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

@@ -51,16 +51,19 @@
   <main id="view-home" class="view home">
     <header class="bar top-bar">
       <h1 class="brand"><img class="brand-mark" src="icons/icon.svg" alt="" width="34" height="34">Takevo</h1>
+      <button id="homePro" class="pro-pill" type="button">Pro</button>
     </header>
     <div id="homeSafe" class="sf-banner" hidden></div>
     <div class="home-new">
       <button id="homeNew" class="new-card primary-card" type="button"><span class="ic" data-icon="plus"></span><b>Nuevo vídeo</b><small>Edita vídeos y fotos</small></button>
       <button id="homePrompter" class="new-card" type="button"><span class="ic" data-icon="prompter"></span><b>Teleprompter</b><small>Escribe el guion y grábate</small></button>
+      <button id="homeCaptions" class="new-card wide-card" type="button"><span class="ic" data-icon="cc"></span><span><b>Subtítulos automáticos</b><small>Elige un vídeo y salen animados, palabra a palabra</small></span></button>
     </div>
     <h2 class="section-title">Tus proyectos</h2>
     <div id="homeList" class="home-list"></div>
     <button id="homeBackup" class="sf-link" type="button">Copia de seguridad</button>
     <input id="homeFiles" type="file" accept="video/*,image/*" multiple hidden>
+    <input id="homeCapFile" type="file" accept="video/*" hidden>
   </main>
 
   <!-- 1. GUION -->
@@ -268,6 +271,12 @@ Deja una línea en blanco entre párrafos: cada párrafo será un clip."></texta
             <option value="high">Alta</option>
             <option value="max">Máxima (archivos grandes)</option>
           </select></label>
+        <label class="field"><span>Motor de grabación con efectos</span>
+          <select id="engine">
+            <option value="compat">Compatible</option>
+            <option value="fast">Rápido (en pruebas)</option>
+          </select></label>
+        <p id="modeInfo" class="muted small"></p>
         <h3 class="sub">Sonido</h3>
         <label class="check"><input id="noiseSuppression" type="checkbox"> Reducir ruido de fondo</label>
         <label class="check"><input id="echoCancellation" type="checkbox"> Cancelar eco</label>

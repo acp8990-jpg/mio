@@ -505,3 +505,7 @@ input[type="color"] { width: 46px; height: 34px; border: 0; border-radius: 10px;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+.moved { margin: 0 0 18px; padding: 14px 16px; border-radius: 16px; background: var(--surface-2); font-weight: 600; line-height: 1.45; }
+.moved a { color: #fff; font-weight: 800; }
+.moved small { display: block; margin-top: 4px; color: var(--muted); }

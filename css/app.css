@@ -133,6 +133,11 @@ input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border: 0; bo
 .new-card .ic svg { width: 24px; height: 24px; }
 .new-card b { font-size: 1.05rem; letter-spacing: -.02em; }
 .new-card small { color: var(--muted); font-weight: 600; font-size: .8rem; }
+/* Subtítulos automáticos: a todo el ancho, bajo las otras dos */
+.wide-card { grid-column: 1 / -1; min-height: 0; flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
+.wide-card .ic { margin: 0; flex: none; }
+.wide-card > span:last-child { display: grid; gap: 2px; min-width: 0; white-space: normal; }
+.pro-pill { margin-left: auto; min-height: 36px; padding: 0 16px; border-radius: 18px; background: var(--surface-2); font-weight: 800; font-size: .88rem; }
 .primary-card { background: #E0182C; color: #fff; box-shadow: none; }
 .primary-card .ic { background: #fff; color: #000; }
 .primary-card small { color: #fff; }

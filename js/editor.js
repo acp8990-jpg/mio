@@ -1,6 +1,9 @@
 // Editor multipista: vista previa con manipulación directa, línea de tiempo por capas (tracks.js), barra de
 // herramientas que cambia según lo seleccionado y paneles que suben desde abajo.
 
+import { STYLES } from '../subti/js/captions.js';
+import { prefs, setPrefs } from '../subti/js/db.js';
+import { limited, FREE_STYLES, FREE_MAX } from './pro.js';
 import { analyzeTake } from './timeline.js';
 import {
   buildTimeline, migrate, isModern, normalize, syncTakes, relinkLayers, splitClip, splitLayer, splitAudio, splitSilences, autoRange,
@@ -10,7 +13,7 @@ import {
 import { Player } from './player.js';
 import { Tracks } from './tracks.js';
 import {
-  LOOKS, ANIMS_IN, ANIMS_LOOP, TRANSITIONS, FONT_LABELS, fontFor, loadFonts, layerSize, layersAt, isVisual, baseScale, Fx,
+  drawCaptions, isAnimated, LOOKS, ANIMS_IN, ANIMS_LOOP, TRANSITIONS, FONT_LABELS, fontFor, loadFonts, layerSize, layersAt, isVisual, baseScale, Fx,
 } from './render.js';
 import { Proxies } from './proxies.js';
 import { icon, h } from './icons.js';
@@ -23,6 +26,7 @@ const haptic = (ms = 8) => navigator.vibrate?.(ms);
 const num = (v, d = 1) => v.toFixed(d).replace('.', ',');
 
 const EMOJIS = '😂 😍 🤯 😎 🥳 😱 🤔 😴 😭 😡 🥹 🤩 🔥 ⭐ ✨ 💥 💯 ❤️ 💔 👍 👎 👏 🙏 💪 👉 👈 👆 👇 👀 🧠 ✅ ❌ ⚠️ ❓ ❗ 💡 🎯 🚀 💰 💸 📈 📉 🏆 🎁 🎉 📌 📍 📱 💻 🎬 🎤 🎵 ☕ 🍷 🍕 🌍 ☀️ 🌙 ⚡ ⏰ ➡️ ⬇️ 🔴 🟢'.split(' ');
+const CAPTION_LANGS = { es: 'Español', en: 'English', pt: 'Português', fr: 'Français', it: 'Italiano', de: 'Deutsch', ca: 'Català', gl: 'Galego', eu: 'Euskara' };
 const COLORS = ['#ffffff', '#000000', '#ff3b5c', '#ff7a3d', '#ffd400', '#3dff8b', '#20d5ec', '#4d7cff', '#8b5cff', '#ff4dc4', '#8c8c96', '#7a4a2b'];
 const TEXT_STYLES = [
   { color: '#ffffff', stroke: '#000000', bg: '' }, { color: '#ffd400', stroke: '#000000', bg: '' }, { color: '#ffffff', stroke: '', bg: '', shadow: true },
@@ -1071,19 +1075,29 @@ export function createEditor(app) {
       const c = edit.captions;
       const set = (k, v) => live(() => (edit.captions = { ...edit.captions, [k]: v }));
       const withText = timeline.chunks.length;
+      const animated = isAnimated(c.style);
       openSheet('Subtítulos', [
         toggle('Mostrar subtítulos', c.on, (v) => set('on', v)),
         h('div', { class: 'row2' }, wide('ai', 'Crear con IA', () => aiCaptions([...new Set(timeline.pieces.filter((p) => p.item.kind !== 'image').map((p) => p.src))])), wide('edit', 'Corregir texto', () => panels.phrases())),
         withText ? null : note('Los clips grabados con teleprompter usan tu guion. Para vídeos importados, créalos con IA: escucha la voz en tu dispositivo, sin subir nada.'),
-        title('Estilo'), choices({ resaltado: 'Resaltado', karaoke: 'Karaoke', grande: 'Grande', clasico: 'Clásico' }, () => edit.captions.style, (v) => set('style', v)),
-        title('Letra'), choices(FONT_LABELS, () => edit.captions.font, (v) => set('font', v)),
-        title('Color'), swatches(() => edit.captions.color, (v) => set('color', v)),
-        title('Destacado'), swatches(() => edit.captions.accent, (v) => set('accent', v)),
+        title('Estilo'), styleGrid(() => panels.captions()),
+        ...(animated ? [] : [title('Letra'), choices(FONT_LABELS, () => edit.captions.font, (v) => set('font', v)),
+          title('Color'), swatches(() => edit.captions.color, (v) => set('color', v))]),
+        ...(c.style === 'clasico' || c.style === 'a-minimal' ? [] : [title('Destacado'), swatches(() => edit.captions.accent, (v) => set('accent', v))]),
         slider('Tamaño', 0.5, 1.8, 0.01, c.size, pct, (v) => set('size', v)),
         slider('Posición', 0.05, 0.95, 0.01, c.position, (v) => (v < 0.35 ? 'arriba' : v > 0.65 ? 'abajo' : 'centro'), (v) => set('position', v)),
         slider('Palabras a la vez', 1, 8, 1, c.maxWords, String, (v) => set('maxWords', v)),
         toggle('En mayúsculas', c.upper, (v) => set('upper', v)),
-      ]);
+        title('Idioma del vídeo'), choices(CAPTION_LANGS, captionLang, (v) => setPrefs('lang', v)),
+        toggle('Más precisión (tarda más y descarga otra IA)', prefs('quality', 'fast') === 'precise', (v) => {
+          if (v && limited()) {
+            app.openPro('La transcripción de máxima precisión es de Takevo Pro.');
+            return panels.captions();
+          }
+          setPrefs('quality', v ? 'precise' : 'fast');
+        }),
+        withText ? wide('down', 'Descargar en archivo SRT', saveSrt) : null,
+      ].filter(Boolean));
     },
 
     phrase() {
@@ -1323,6 +1337,42 @@ export function createEditor(app) {
 
   // ================================================================ subtítulos con IA
 
+  const captionLang = () => prefs('lang', (app.voiceLang() || 'es').slice(0, 2));
+
+  /** Muestras de los estilos, dibujadas con el mismo código que el vídeo. */
+  function styleGrid(done) {
+    const names = { ...Object.fromEntries(Object.entries(STYLES).map(([k, s]) => [`a-${k}`, s.name])), resaltado: 'Resaltado', karaoke: 'Relleno', grande: 'Grande', clasico: 'Clásico' };
+    const sample = { chunks: [{ start: 0, end: 9, words: [{ text: 'Así', start: 0, end: 0.4 }, { text: 'queda', start: 0.5, end: 9 }] }] };
+    const box = h('div', { class: 'cap-styles' });
+    for (const [id, name] of Object.entries(names)) {
+      const locked = limited() && isAnimated(id) && !FREE_STYLES.has(id);
+      const cv2 = h('canvas', { width: 220, height: 112 });
+      const base = isAnimated(id) ? STYLES[id.slice(2)] : null;
+      const look = base ? { style: id, size: id === 'a-maquina' || id === 'a-minimal' ? 2.6 : 1.9, position: 0.5, upper: base.upper, accent: base.active || '#ffd400' }
+        : { style: id, font: 'sans', size: id === 'grande' ? 2 : 2.7, position: 0.5, upper: false, color: '#ffffff', accent: '#ffd400', maxWords: 4 };
+      loadFonts().then(() => drawCaptions(cv2.getContext('2d'), 220, 112, sample, 2.05, look));
+      box.append(h('button', { class: edit.captions.style === id ? 'active' : '', 'aria-pressed': String(edit.captions.style === id), onclick: () => {
+        haptic(5);
+        if (locked) return app.openPro(`El estilo «${name}» es de Takevo Pro.`, done);
+        change(() => (edit.captions = { ...edit.captions, style: id, ...(base ? { upper: base.upper, maxWords: base.words, ...(base.active ? { accent: base.active } : {}) } : {}) }));
+        const y = $('edSheet').querySelector('.sheet-body')?.scrollTop || 0;
+        done();
+        $('edSheet').querySelector('.sheet-body').scrollTop = y;
+      } }, cv2, h('span', {}, locked ? `${name} · Pro` : name)));
+    }
+    return box;
+  }
+
+  function saveSrt() {
+    const p = (n, l = 2) => String(n).padStart(l, '0');
+    const at = (s) => {
+      const ms = Math.round(s * 1000);
+      return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+    };
+    const text = timeline.chunks.map((c, i) => `${i + 1}\n${at(c.start)} --> ${at(c.end)}\n${c.words.map((w) => w.text).join(' ')}\n`).join('\n');
+    app.download(new Blob([text], { type: 'application/x-subrip' }), `${app.fileBase()}.srt`);
+  }
+
   async function aiCaptions(list) {
     if (!list.length) return needClips();
     closeSheet();
@@ -1347,7 +1397,8 @@ export function createEditor(app) {
         if (stopped) return;
         if (!audio?.length) continue;
         let words = await mod.transcribe(audio, {
-          language: (app.voiceLang() || 'es').slice(0, 2),
+          language: captionLang(),
+          quality: limited() ? 'fast' : prefs('quality', 'fast'),
           onEvent: (e) => {
             if (stopped) return;
             if (e.type === 'download') busy(`Descargando la IA de voz… ${Math.round((e.loaded / e.total) * 100)}% (solo la primera vez)`);
@@ -1365,6 +1416,7 @@ export function createEditor(app) {
       }
       change(() => (edit.captions = { ...edit.captions, on: true }));
       app.toast(found ? 'Subtítulos listos' : 'No he oído voz en el vídeo');
+      return found > 0;
     } catch (err) {
       if (stopped) return;
       console.error(err);
@@ -1566,6 +1618,7 @@ export function createEditor(app) {
         cover,
         h('div', { class: 'stack' },
           title('Resolución'), choices({ 720: '720p', 1080: '1080p', 1440: '2K', 2160: '4K', original: 'Original' }, () => edit.resolution, (v) => {
+            if (limited() && (v === 'original' || Number(v) > FREE_MAX)) return app.openPro('Exportar en 2K o 4K es de Takevo Pro.');
             edit.resolution = v === 'original' ? v : Number(v);
             say();
             resLabel();
@@ -1607,9 +1660,12 @@ export function createEditor(app) {
           const s = (performance.now() - t0) / 1000;
           if (k > 0.03) left.textContent = `Quedan unos ${fmt((s / k) * (1 - k))}`;
         };
-        const r = mod.isPlainEdit(edit, timeline)
+        // Plan gratis (solo cuando la tienda esté activa): hasta 1080p, con marca de agua.
+        const free = limited();
+        const out = free && !(Number(edit.resolution) <= FREE_MAX) ? { ...edit, resolution: FREE_MAX } : edit;
+        const r = !free && mod.isPlainEdit(edit, timeline)
           ? await mod.joinClips(timeline.pieces.map((x) => x.src.blob), { resolution: edit.resolution, onProgress })
-          : await mod.exportEdited({ timeline, edit, images, sources, signal: exporting.signal, onProgress });
+          : await mod.exportEdited({ timeline, edit: out, watermark: free, images, sources, signal: exporting.signal, onProgress });
         url = URL.createObjectURL(r.blob);
         const file = new File([r.blob], `${app.fileBase()}.${r.ext}`, { type: r.mime });
         const can = navigator.canShare?.({ files: [file] });
@@ -1743,6 +1799,11 @@ export function createEditor(app) {
     }
     if (run !== loadId) return;
     for (const s of sources.values()) if (light.has(lightId(s.id))) s.light = light.get(lightId(s.id));
+    // Un clip traído de fuera no puede durar más que su archivo.
+    for (const c of edit.main) {
+      const d = sources.get(c.srcId)?.analysis?.duration;
+      if (c.kind === 'video' && d && c.out > d) c.out = d;
+    }
     syncTakes(edit, app.takes());
     timeline = { pieces: [], chunks: [], duration: 0 };
     refresh();
@@ -1781,6 +1842,18 @@ export function createEditor(app) {
       await ensureTake(take);
     },
     importFiles,
+    /** Vídeo → subtítulos animados, de un toque. */
+    async quickCaptions(files) {
+      await importFiles(files);
+      const list = timeline.pieces.filter((p) => p.item.kind !== 'image').map((p) => p.src);
+      if (!list.length) return;
+      const base = STYLES.pop;
+      change(() => (edit.captions = { ...edit.captions, on: true, style: 'a-pop', upper: base.upper, maxWords: base.words, accent: base.active, position: 0.7 }));
+      if (await aiCaptions(list)) {
+        panels.captions();
+        player.seek(Math.min(timeline.duration, (timeline.chunks[0]?.start ?? 0) + 0.25));
+      }
+    },
     /** Para pruebas automáticas. */
     debug: () => ({ edit, timeline, player, tracks, sel, select, ops, panels, sources, history, proxies }),
   };

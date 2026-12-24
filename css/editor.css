@@ -158,3 +158,9 @@
   #view-home { max-width: 1000px; }
   .home-new { max-width: 520px; }
 }
+
+/* Estilos de subtítulos: muestras dibujadas */
+.cap-styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.cap-styles button { display: grid; gap: 4px; padding: 4px 4px 7px; border-radius: 12px; background: var(--surface-2); font-size: .8rem; box-shadow: none; }
+.cap-styles canvas { width: 100%; border-radius: 9px; background: #34343c; display: block; }
+.cap-styles .active { background: #fff; color: #000; }
