@@ -1,5 +1,5 @@
 // Service worker: guarda la app para que funcione sin conexión.
-const CACHE = 'teleclip-v18';
+const CACHE = 'teleclip-v19';
 const ASSETS = [
   './',
   'index.html',
@@ -66,9 +66,24 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k.startsWith('teleclip-v') && k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
+      .then(() => self.clients.claim())
+      .then(refreshOldPages),
   );
 });
+
+// Las páginas de antes de la v19 no saben actualizarse: se quedarían con el nombre y el aspecto antiguos hasta
+// abrirlas otra vez. Se pregunta a cada una; la que no contesta es antigua y se recarga desde aquí.
+const updated = new Set();
+self.addEventListener('message', (e) => {
+  if (e.data === 'me-actualizo-sola') updated.add(e.source.id);
+});
+async function refreshOldPages() {
+  const pages = await self.clients.matchAll({ type: 'window' });
+  for (const p of pages) p.postMessage('version-nueva');
+  await new Promise((r) => setTimeout(r, 1500));
+  // Sin esperar a que acabe: la recarga necesita que esta versión ya esté activa.
+  for (const p of pages) if (!updated.has(p.id)) p.navigate(p.url).catch(() => {});
+}
 
 // Respuesta inmediata desde la caché y actualización en segundo plano.
 self.addEventListener('fetch', (e) => {

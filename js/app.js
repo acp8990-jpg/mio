@@ -363,6 +363,7 @@ function showView(name) {
   if (name === 'home') {
     renderHome();
     safety.refresh();
+    setTimeout(applyUpdate, 1000);
   }
   window.scrollTo(0, 0);
   return ready;
@@ -1714,6 +1715,37 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && paymentsReady() && pendingKey() && !document.querySelector('dialog[open]')) showPro('', { keyMode: true });
 });
 
+// ---------------------------------------------------------------- versión nueva
+
+let updateReady = false;
+/** Recarga con la versión nueva solo desde el inicio y sin nada abierto: nunca a mitad de una grabación o edición. */
+async function applyUpdate() {
+  const idle = () => updateReady && !$('view-home').hidden && !state.recording && !document.querySelector('dialog[open]');
+  if (!idle()) return;
+  await Promise.all([flushProject(), state.saving]).catch(() => {});
+  if (idle()) location.reload();
+}
+function keepUpdated() {
+  const sw = navigator.serviceWorker;
+  sw.addEventListener('message', (e) => {
+    if (e.data === 'version-nueva') e.source.postMessage('me-actualizo-sola');
+  });
+  let had = !!sw.controller; // la primera instalación no necesita recargar
+  sw.addEventListener('controllerchange', () => {
+    if (had) {
+      updateReady = true;
+      applyUpdate();
+    }
+    had = true;
+  });
+  sw.register('sw.js').then((reg) => {
+    // Instalada en el móvil, la app vuelve de segundo plano sin recargarse: se busca versión nueva al volver.
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+}
+
 async function init() {
   if (state.settings.bgMode == null) state.settings.bgMode = state.settings.bgBlur > 0 ? 'blur' : 'none';
   try {
@@ -1757,7 +1789,7 @@ async function init() {
   if (q.has('shared')) openShared().catch((err) => console.error(err));
   if (q.has('compra') || q.has('shared') || q.has('desde')) history.replaceState(null, '', location.pathname);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    keepUpdated();
   }
 }
 
