@@ -517,7 +517,7 @@ async function loadClips(edit, sources, cache, duration, signal) {
  * Exporta el vídeo final con toda la edición a MP4, a fotogramas por segundo constantes.
  * @param {{timeline, edit, images: Map, sources: Map, signal?: AbortSignal, onProgress?: (p:number)=>void}} o
  */
-export async function exportEdited({ timeline, edit, images, sources, signal, onProgress }) {
+export async function exportEdited({ timeline, edit, images, sources, watermark = false, signal, onProgress }) {
   if (!timeline.pieces.length) throw new Error('No hay clips que exportar.');
   await loadFonts();
   const cache = new Map();
@@ -614,7 +614,7 @@ export async function exportEdited({ timeline, edit, images, sources, signal, on
       lastImg = await reader.next(cache);
       const pip = new Map();
       for (const l of edit.layers) if (pips.has(l.id) && t >= l.start && t < l.end) pip.set(l.id, asFrame(await pips.get(l.id).next(cache)));
-      drawFrame(ctx, width, height, { t, piece, frame: asFrame(lastImg), frozen, pip, timeline, edit, images, fx });
+      drawFrame(ctx, width, height, { t, piece, frame: asFrame(lastImg), frozen, pip, timeline, edit, images, fx, watermark });
       await vSource.add(lead + n / fps, 1 / fps);
       progress.video = (n + 1) / total;
       report();

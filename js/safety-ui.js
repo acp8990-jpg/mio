@@ -81,7 +81,7 @@ export function safetyPanel(app) {
       const wait = dialog('Abriendo la copia…', n('p', {}, 'No cierres la app.'));
       try {
         const data = await unpackBackup(f);
-        if (data.app !== app.key) throw Object.assign(new Error(`Esa copia es de otra app (${data.app === 'teleclip' ? 'Takevo' : 'Subti'}).`), { friendly: true });
+        if (data.app !== app.key && !app.accepts?.includes(data.app)) throw Object.assign(new Error(`Esa copia es de otra app (${data.app === 'teleclip' ? 'Takevo' : 'Subti'}).`), { friendly: true });
         const total = await app.restore(data);
         app.toast(total === 1 ? 'Recuperado 1 proyecto' : `Recuperados ${total} proyectos`);
       } catch (err) {

@@ -2,6 +2,7 @@
 // encima, barra de progreso y subtítulos. Lo usan igual la vista previa y la exportación, así que lo que
 // ves es lo que sale.
 
+import { drawCaptions as drawAnimated, drawWatermark, STYLES } from '../subti/js/captions.js';
 import { Grader, ADJUST_DEFAULTS, PRESETS } from './grade.js';
 import { poseAt, srcTime } from './model.js';
 
@@ -41,11 +42,14 @@ export const FONT_LABELS = {
   sans: 'Moderna', impacto: 'Impacto', bloque: 'Bloque', titular: 'Titular', limpia: 'Limpia', tecno: 'Tecno',
   mano: 'A mano', maquina: 'Máquina', redondeada: 'Redonda', condensada: 'Estrecha', serif: 'Clásica',
 };
+/** Los estilos animados (los de Subti) se guardan con el prefijo «a-». */
+export const isAnimated = (style) => style.startsWith('a-') && style.slice(2) in STYLES;
+
 export const fontFor = (name, px) => (FONTS[name] || FONTS.sans)(px);
 
 const FONT_FILES = [
   ['Anton', 400, 'anton-latin-400'], ['Archivo Black', 400, 'archivo-black-latin-400'],
-  ['Bricolage Grotesque', 800, 'bricolage-grotesque-latin-800'], ['DM Sans', 800, 'dm-sans-latin-800'],
+  ['Bricolage Grotesque', 800, 'bricolage-grotesque-latin-800'], ['DM Sans', 800, 'dm-sans-latin-800'], ['DM Sans', 600, 'dm-sans-latin-600'], ['Manrope', 800, 'manrope-latin-800'],
   ['Caveat', 700, 'caveat-latin-700'], ['Space Grotesk', 700, 'space-grotesk-latin-700'], ['JetBrains Mono', 700, 'jetbrains-mono-latin-700'],
 ];
 let fontsReady = null;
@@ -323,6 +327,7 @@ export function drawFrame(ctx, W, H, o) {
   drawLogo(ctx, W, H, edit, o.images);
   if (edit.progress.on && timeline.duration > 0) drawProgress(ctx, W, H, t / timeline.duration, edit.progress);
   if (edit.captions.on) drawCaptions(ctx, W, H, timeline, t, edit.captions);
+  if (o.watermark) drawWatermark(ctx, W, H);
   ctx.restore();
 }
 
@@ -481,6 +486,13 @@ function layoutLines(ctx, words, maxW, space) {
 export function drawCaptions(ctx, W, H, timeline, t, cap) {
   const chunk = timeline.chunks.find((c) => t >= c.start && t < c.end);
   if (!chunk) return;
+  if (isAnimated(cap.style)) {
+    const page = { s: chunk.start, e: chunk.end, words: chunk.words.map((w, i) => ({ w: w.text, s: w.start, e: w.end, i })) };
+    drawAnimated(ctx, W, H, t, [page], {
+      style: cap.style.slice(2), size: cap.size, y: cap.position, upper: cap.upper, color: cap.accent,
+    });
+    return;
+  }
   const unit = Math.min(W, H);
   const big = cap.style === 'grande';
   const px = Math.round(unit * (big ? 0.11 : 0.068) * cap.size);

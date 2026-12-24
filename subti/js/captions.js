@@ -35,7 +35,7 @@ export function loadFonts(base = './fonts/') {
 export const SWATCHES = ['#FFE14D', '#3DFF8B', '#00E5FF', '#8B7BFF', '#FF4D8D', '#FF7A3D', '#FFFFFF'];
 
 /**
- * Estilos. `pro: true` = solo en Subti Pro (se pueden probar, no exportar sin marca).
+ * Estilos. `pro: true` = solo en Pro (se pueden probar, no exportar sin marca).
  * size: tamaño relativo al ancho del vídeo. reveal: 'page' (la frase entera aparece a la vez) o
  * 'word' (cada palabra aparece cuando se dice) o 'type' (letra a letra).
  */
@@ -391,7 +391,7 @@ export function drawWatermark(ctx, W, H) {
   const fs = Math.round(30 * u);
   ctx.save();
   ctx.font = `800 ${fs}px "Manrope"`;
-  const label = 'hecho con subti';
+  const label = 'hecho con Takevo';
   const tw = ctx.measureText(label).width;
   const dot = fs * 0.62;
   const padX = fs * 0.6;
@@ -403,10 +403,7 @@ export function drawWatermark(ctx, W, H) {
   ctx.fillStyle = 'rgba(10,10,14,.55)';
   roundRect(ctx, x, y, w, h, h / 2);
   ctx.fill();
-  const g = ctx.createLinearGradient(x, 0, x + dot * 2, 0);
-  g.addColorStop(0, '#8B7BFF');
-  g.addColorStop(1, '#FF4D8D');
-  ctx.fillStyle = g;
+  ctx.fillStyle = '#FF2D3F';
   ctx.beginPath();
   ctx.arc(x + padX + dot / 2, y + h / 2, dot / 2, 0, Math.PI * 2);
   ctx.fill();

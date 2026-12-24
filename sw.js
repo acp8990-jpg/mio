@@ -1,5 +1,5 @@
 // Service worker: guarda la app para que funcione sin conexión.
-const CACHE = 'teleclip-v17';
+const CACHE = 'teleclip-v18';
 const ASSETS = [
   './',
   'index.html',
@@ -19,6 +19,17 @@ const ASSETS = [
   'js/storage.js',
   'js/safety.js',
   'js/safety-ui.js',
+  'js/capture.js',
+  'js/from-subti.js',
+  'js/pro.js',
+  'subti/js/captions.js',
+  'subti/js/plan.js',
+  'subti/js/db.js',
+  'subti/js/transcribe.js',
+  'subti/js/worker.js',
+  'subti/js/record.js',
+  'subti/js/liverec.js',
+  'subti/fonts/dm-sans-latin-600-normal.woff2',
   'js/export.js',
   'js/audiomix.js',
   'js/camera.js',
@@ -62,6 +73,30 @@ self.addEventListener('activate', (e) => {
 // Respuesta inmediata desde la caché y actualización en segundo plano.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
+  const url = new URL(req.url);
+  // «Compartir → Takevo» desde la galería del móvil
+  if (req.method === 'POST' && url.searchParams.has('share')) {
+    e.respondWith((async () => {
+      const file = (await req.formData()).get('video');
+      if (file) {
+        const c = await caches.open('takevo-share');
+        await c.put('shared-video', new Response(file, { headers: { 'Content-Type': file.type, 'X-Name': encodeURIComponent(file.name) } }));
+      }
+      return Response.redirect('./?shared=1', 303);
+    })());
+    return;
+  }
+  // IA de voz: versión fija, se guarda la primera vez para poder usarla sin conexión.
+  if (req.method === 'GET' && url.hostname === 'cdn.jsdelivr.net') {
+    e.respondWith(caches.open('subti-cdn').then(async (cache) => {
+      const hit = await cache.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    }));
+    return;
+  }
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {

@@ -2,6 +2,17 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
+  <script>
+    // Subti ahora es parte de Takevo. En el navegador se va allí directamente (mismos datos, mismo dispositivo).
+    // Instalada como app se queda abierta con un aviso, porque en iPhone sus datos no se ven desde fuera.
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+      if (installed || q.has('app') || q.has('shared')) return;
+      q.set('desde', 'subti');
+      location.replace('../?' + q);
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Subti · Subtítulos animados</title>
   <meta name="description" content="Subtítulos animados automáticos en español para TikTok, Reels y Shorts. En tu móvil, sin subir el vídeo a ningún sitio.">
@@ -63,6 +74,8 @@
     </header>
 
     <div id="homeSafe" class="sf-banner" hidden></div>
+
+    <p class="moved" id="movedNote">Subti ahora es parte de Takevo. <a href="../?desde=subti" target="_blank" rel="noopener">Abrir Takevo</a><small>En iPhone, guarda antes una copia de seguridad (abajo del todo) y ábrela en Takevo.</small></p>
 
     <section class="hero">
       <h1>Subtítulos que <span class="grad">enganchan</span>, en&nbsp;un&nbsp;toque.</h1>
