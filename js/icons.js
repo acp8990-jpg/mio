@@ -27,7 +27,7 @@ const P = {
   style: '<path d="M4 18L9 6l5 12M6 14h6M16 18c-3-4 5-5 4-1-.6 2-4 2-4 0M20 12v6"/>', wave: '<path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 18l5.5-5 4 3.5 2.5-2 4 3.5"/>',
   dots: '<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3.4"/>', camera: '<rect x="3" y="6.5" width="13" height="11" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3z"/>',
-  ai: '<path d="M4 5h16v11H9l-5 4zM9 8.5l1 2.2 2.2 1-2.2 1-1 2.2M15 9v4"/>', reset: '<path d="M4 5v5h5M4.6 10A8 8 0 1 1 4 13"/>', share: '<path d="M12 15V4M8 7.5L12 4l4 3.5M6 11H5v9h14v-9h-1"/>',
+  doc: '<path d="M5 5h14M5 10h6M15 10h4M5 15h14M5 20h8"/><path d="M11.5 8l3.5 4M15 8l-3.5 4"/>', ai: '<path d="M4 5h16v11H9l-5 4zM9 8.5l1 2.2 2.2 1-2.2 1-1 2.2M15 9v4"/>', reset: '<path d="M4 5v5h5M4.6 10A8 8 0 1 1 4 13"/>', share: '<path d="M12 15V4M8 7.5L12 4l4 3.5M6 11H5v9h14v-9h-1"/>',
 };
 
 export const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;

@@ -127,11 +127,22 @@ export function migrate(project, segments, takesBySeg) {
       volume: old.music.volume, fadeIn: 0, fadeOut: 1.5, duck: old.music.duck, loop: true,
     }];
   }
-  e.known = [...takesBySeg.values()].flat().map((t) => t.id);
+  // Los trozos que siguen a otro los añade después syncTakes, en su sitio.
+  e.known = [...takesBySeg.values()].flatMap((list) => {
+    const rest = new Set(lastRound(list).slice(1));
+    return list.filter((t) => !rest.has(t));
+  }).map((t) => t.id);
   e.overlays = [];
   e.music = { assetId: null, name: '', volume: 0.25, duck: true };
   e.transition = 'corte';
   return e;
+}
+
+/** La última toma de un fragmento: el primer trozo y los que se grabaron a continuación (`cont`). */
+export function lastRound(list = []) {
+  let i = list.length - 1;
+  while (i > 0 && list[i].cont) i--;
+  return list.slice(Math.max(0, i));
 }
 
 /**
@@ -146,22 +157,30 @@ export function syncTakes(edit, takesBySeg) {
   const before = edit.main.length;
   edit.main = edit.main.filter((c) => c.asset || byId.has(c.srcId));
   if (edit.main.length !== before) changed = true;
-  // De cada fragmento solo cuenta la toma más reciente que aún no se haya visto.
-  const fresh = new Map();
-  for (const t of all) if (!edit.known.includes(t.id) && t.analysis) fresh.set(t.seg, t);
-  for (const t of [...fresh.values()].sort((a, b) => a.seg - b.seg)) {
-    const [a, b] = edit.autoTrim ? autoRange(t.analysis) : [0, t.analysis.duration];
-    const clip = newClip(t, { in: a, out: b });
-    const same = edit.main.findIndex((c) => !c.asset && c.seg === t.seg);
-    if (same >= 0) {
-      const o = edit.main[same];
-      Object.assign(clip, { look: o.look, adj: { ...o.adj }, volume: o.volume, tr: o.tr, flip: o.flip, fit: o.fit, x: o.x, y: o.y, s: o.s, r: o.r });
-      edit.main[same] = clip;
-      edit.main = edit.main.filter((c) => c === clip || c.asset || c.seg !== t.seg);
+  // De cada fragmento solo cuenta la última toma, que puede estar hecha de varios trozos seguidos.
+  const segs = [...takesBySeg.keys()].sort((a, b) => a - b);
+  for (const seg of segs) {
+    const round = lastRound(takesBySeg.get(seg)).filter((t) => t.analysis);
+    const fresh = round.filter((t) => !edit.known.includes(t.id));
+    if (!fresh.length) continue;
+    const clipOf = (t) => {
+      const [a, b] = edit.autoTrim ? autoRange(t.analysis) : [0, t.analysis.duration];
+      return newClip(t, { in: a, out: b });
+    };
+    const mine = edit.main.filter((c) => !c.asset && c.seg === seg);
+    const ids = new Set(round.map((t) => t.id));
+    const going = mine.some((c) => ids.has(c.srcId)); // ya hay trozos de esta misma toma: se añade detrás
+    const clips = fresh.map(clipOf);
+    if (mine.length) {
+      const o = mine[0];
+      clips.forEach((c, i) => Object.assign(c, { look: o.look, lookK: o.lookK, adj: { ...o.adj }, volume: o.volume, flip: o.flip, fit: o.fit, x: o.x, y: o.y, s: o.s, r: o.r, tr: going || i ? null : o.tr }));
+      const at = going ? edit.main.indexOf(mine[mine.length - 1]) + 1 : edit.main.indexOf(o);
+      edit.main.splice(at, 0, ...clips);
+      if (!going) edit.main = edit.main.filter((c) => !mine.includes(c));
     } else {
       let at = edit.main.length;
-      for (let i = 0; i < edit.main.length; i++) if (!edit.main[i].asset && edit.main[i].seg > t.seg) { at = i; break; }
-      edit.main.splice(at, 0, clip);
+      for (let i = 0; i < edit.main.length; i++) if (!edit.main[i].asset && edit.main[i].seg > seg) { at = i; break; }
+      edit.main.splice(at, 0, ...clips);
     }
     changed = true;
   }

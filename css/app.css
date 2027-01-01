@@ -215,6 +215,7 @@ textarea#script:focus { outline: none; }
   color: #fff; background: var(--accent); border-radius: 999px; padding: 2px 12px; font-weight: 800;
   font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 6px;
 }
+.seg-label[hidden] { display: none; }
 .rec-timer::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: blink 1s infinite; }
 @keyframes blink { 50% { opacity: .2; } }
 
@@ -256,7 +257,17 @@ button.icon svg { width: 22px; height: 22px; }
   background: transparent; box-shadow: inset 0 0 0 5px #fff; display: grid; place-items: center;
 }
 .rec-btn span { width: 62px; height: 62px; border-radius: 50%; background: var(--accent); transition: all .25s var(--spring); }
-.rec-btn.recording span { width: 30px; height: 30px; border-radius: 8px; }
+.rec-btn { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: transform .2s var(--spring); }
+.rec-btn.holding { transform: scale(1.18); }
+.rec-btn.holding.recording span { width: 54px; height: 54px; border-radius: 50%; }
+.rec-bar { display: flex; gap: 4px; width: 100%; max-width: 420px; height: 5px; margin-bottom: 3px; }
+.rec-bar > div { flex: 1 1 0; min-width: 2px; display: flex; gap: 2px; border-radius: 3px; overflow: hidden; background: rgba(255,255,255,.28); }
+.rec-bar > .cur { box-shadow: 0 0 0 1.5px rgba(255,255,255,.75); }
+.rec-bar i { flex: 1 1 0; background: #fff; }
+.rec-bar i.rest { flex-grow: 1; background: none; }
+.rec-bar i.armed { background: var(--accent); animation: blink .7s infinite; }
+button.icon.armed { background: #E0182C; }
+.rec-btn.recording:not(.holding) span { width: 30px; height: 30px; border-radius: 8px; }
 
 .prompter {
   --box-h: 38vh;
@@ -374,9 +385,9 @@ button.icon svg { width: 22px; height: 22px; }
 
 /* ---------- pantalla apaisada ---------- */
 @media (orientation: landscape) and (max-height: 600px) {
-  .prompter { left: 15%; right: 15%; top: calc(56px + var(--safe-top)); }
-  .rec-side { top: calc(54px + var(--safe-top)); gap: 6px; }
-  .rec-bottom { padding-bottom: calc(10px + var(--safe-bottom)); padding-top: 20px; }
+  .prompter { left: 15%; right: max(15%, 138px); top: calc(56px + var(--safe-top)); }
+  .rec-side { top: calc(54px + var(--safe-top)); display: grid; grid-template-columns: 56px 56px; gap: 8px 4px; }
+  .rec-bottom { right: 128px; padding-bottom: calc(10px + var(--safe-bottom)); padding-top: 20px; }
   .rec-btn { width: 64px; height: 64px; }
   .rec-btn span { width: 48px; height: 48px; }
   .sheet, .sheet.compact { max-height: 86vh; left: auto; width: min(420px, 60vw); border-radius: 24px 0 0 0; }
