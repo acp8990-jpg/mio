@@ -1,5 +1,5 @@
 // Service worker: guarda la app para que funcione sin conexión.
-const CACHE = 'teleclip-v19';
+const CACHE = 'teleclip-v20';
 const ASSETS = [
   './',
   'index.html',
@@ -44,6 +44,7 @@ const ASSETS = [
   'js/proxy-worker.js',
   'js/editor.js',
   'js/model.js',
+  'js/words.js',
   'js/tracks.js',
   'js/icons.js',
   'js/sfx.js',

@@ -8,8 +8,9 @@ import { analyzeTake } from './timeline.js';
 import {
   buildTimeline, migrate, isModern, normalize, syncTakes, relinkLayers, splitClip, splitLayer, splitAudio, splitSilences, autoRange,
   newClip, newLayer, newAudio, freeLane, packLanes, clipDur, srcTime, pieceAt, poseAt, setPose, toggleKf, kfNear, editPhrase,
-  History, MIN_DUR, STILL_DUR,
+  History, MIN_DUR, STILL_DUR, lastRound,
 } from './model.js';
+import { spokenTokens, findPauses, findFillers, findRepeats, cutTokens } from './words.js';
 import { Player } from './player.js';
 import { Tracks } from './tracks.js';
 import {
@@ -18,7 +19,7 @@ import {
 import { Proxies } from './proxies.js';
 import { icon, h } from './icons.js';
 import { SFX, makeSfx } from './sfx.js';
-import { putTake, putAsset, deleteAsset, assetsFor, uid } from './storage.js';
+import { putTake, putAsset, getAsset, deleteAsset, assetsFor, uid } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -203,6 +204,7 @@ export function createEditor(app) {
     const kf = $('edKey');
     kf.disabled = !it || !inRange();
     kf.classList.toggle('on', !!it && inRange() && kfNear(it, localT()) >= 0);
+    sheet?.onTime?.(t);
     drawBox();
   }
 
@@ -225,7 +227,7 @@ export function createEditor(app) {
     if (t.analysis?.peaks) return;
     await analyzeOnce(t.id, t.blob, async (a) => {
       t.analysis = a;
-      await putTake(t);
+      if (!t.deleted) await putTake(t);
     }).catch((err) => {
       console.error('Análisis fallido', err);
       t.analysis ??= { t0: 0, duration: t.duration || 1, speech: [], wave: [], peaks: new Uint8Array(0), width: t.width, height: t.height };
@@ -236,7 +238,7 @@ export function createEditor(app) {
     const old = sources.get(t.id);
     const text = t.text ?? app.segments()[t.seg] ?? '';
     if (old && old.analysis === t.analysis) old.text = text;
-    else sources.set(t.id, { id: t.id, kind: 'video', blob: t.blob, analysis: t.analysis, seg: t.seg, text, take: t });
+    else sources.set(t.id, { id: t.id, kind: 'video', blob: t.blob, analysis: t.analysis, seg: t.seg, text, take: t, said: t.said });
   }
 
   /** Imagen lista para dibujar, con un tamaño razonable para la memoria del móvil. */
@@ -267,7 +269,7 @@ export function createEditor(app) {
         });
       }
       if (a.kind === 'video' && !a.analysis.width) throw new Error('El archivo no tiene imagen');
-      src = { id: a.id, kind: a.kind === 'video' ? 'video' : 'audio', blob: a.blob, analysis: a.analysis, name: a.name };
+      src = { id: a.id, kind: a.kind === 'video' ? 'video' : 'audio', blob: a.blob, analysis: a.analysis, name: a.name, said: a.said };
     }
     sources.set(a.id, src);
     return src;
@@ -638,6 +640,7 @@ export function createEditor(app) {
       ['layer', 'Superponer', () => needClips() && pickMedia('layer')],
       ['sticker', 'Stickers', () => needClips() && panels.stickers()],
       ['fx', 'Efectos', () => panels.effects()],
+      ['doc', 'Por texto', () => panels.words()],
       ['silence', 'Silencios', () => panels.silences()],
       ['ratio', 'Formato', () => panels.format()],
       ['bg', 'Fondo', () => panels.background()],
@@ -657,6 +660,7 @@ export function createEditor(app) {
         ['adjust', 'Ajustes', () => panels.adjust()],
         ['frame', 'Encuadre', () => panels.transform()],
         !it.asset && it.seg != null && ['takes', 'Tomas', () => panels.takes()],
+        !still && ['doc', 'Por texto', () => panels.words()],
         !still && ['silence', 'Silencios', () => panels.silences()],
         !still && ['ai', 'Subtítulos IA', () => aiCaptions([selected().src])],
         ['layer', 'A capa', ops.toLayer],
@@ -714,7 +718,7 @@ export function createEditor(app) {
   // ================================================================ paneles
 
   let sheet = null;
-  function openSheet(title, body, { onClose, extra } = {}) {
+  function openSheet(title, body, { onClose, onTime, extra } = {}) {
     closeSheet();
     player.pause();
     const el = $('edSheet');
@@ -724,7 +728,7 @@ export function createEditor(app) {
     );
     el.hidden = false;
     view.classList.add('has-sheet');
-    sheet = { onClose };
+    sheet = { onClose, onTime };
   }
   function closeSheet() {
     if (!sheet) return;
@@ -942,16 +946,24 @@ export function createEditor(app) {
       const draw = () => {
         const all = app.takes().get(seg) || [];
         const cur = selItem()?.srcId;
+        const names = new Map();
+        let n = 0;
+        let part = 0;
+        for (const [i, t] of all.entries()) {
+          if (!t.cont || !i) { n++; part = 1; } else part++;
+          names.set(t, t.cont || all[i + 1]?.cont ? `Toma ${n} · trozo ${part}` : `Toma ${n}`);
+        }
         list.replaceChildren(...all.map((t, i) => h('div', { class: `take${t.id === cur ? ' active' : ''}` },
           h('button', { class: 'take-main', onclick: () => {
             useTake(t);
             draw();
-          } }, h('b', {}, `Toma ${i + 1}`), h('small', {}, `${fmtd(t.analysis?.duration ?? t.duration)} · ${new Date(t.createdAt).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`)),
+          } }, h('b', {}, names.get(t)), h('small', {}, `${fmtd(t.analysis?.duration ?? t.duration)} · ${new Date(t.createdAt).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`)),
           h('button', { class: 'round', 'aria-label': 'Descargar', html: icon('down'), onclick: () => app.download(t.blob, `${app.fileBase()}-toma-${i + 1}.${t.mime?.includes('mp4') ? 'mp4' : 'webm'}`) }),
           h('button', { class: 'round danger', 'aria-label': 'Borrar toma', html: icon('trash'), onclick: async () => {
             if (!confirm('¿Borrar esta toma? No se puede deshacer.')) return;
             const other = all.find((x) => x !== t && x.analysis);
             if (t.id === cur && other) useTake(other);
+            t.deleted = true;
             await app.deleteTake(t);
             sources.delete(t.id);
             syncTakes(edit, app.takes());
@@ -1123,6 +1135,108 @@ export function createEditor(app) {
       list = h('div', { class: 'stack' });
       draw();
       openSheet('Corregir subtítulos', list);
+    },
+
+    /** Editar borrando texto: lo dicho en el vídeo, palabra a palabra. */
+    words() {
+      const videos = [...new Set(timeline.pieces.filter((p) => p.item.kind !== 'image').map((p) => p.src))];
+      if (!videos.length) return needClips();
+      const missing = videos.filter((s) => !s.said);
+      if (missing.length) {
+        return openSheet('Editar por texto', [
+          note('Takevo escribe todo lo que se dice en el vídeo. Después borras palabras o frases del texto y ese trozo desaparece del vídeo.'),
+          title('Idioma del vídeo'), choices(CAPTION_LANGS, captionLang, (v) => setPrefs('lang', v)),
+          h('button', { class: 'cta', html: `${icon('ai')}Escuchar el vídeo`, onclick: async () => {
+            if (!(await listen(missing))) return;
+            save();
+            if (spokenTokens(timeline).some((t) => t.kind === 'word')) panels.words();
+            else app.toast('No he oído voz en el vídeo');
+          } }),
+          note('Se hace en tu dispositivo, sin subir nada. La primera vez descarga la IA de voz (unos 80 MB).'),
+        ]);
+      }
+      const tokens = spokenTokens(timeline);
+      let picked = new Set();
+      let anchor = -1; // primera palabra de una selección a mano
+      const text = h('div', { class: 'said' });
+      const cells = tokens.map((t, i) => h('button', {
+        class: t.kind, 'aria-pressed': 'false', 'aria-label': t.kind === 'pause' ? `Pausa de ${num(t.b - t.a)} segundos` : null, onclick: () => tap(i),
+      }, t.kind === 'pause' ? `${num(t.b - t.a)} s` : t.text));
+      tokens.forEach((t, i) => {
+        if (i && t.item.srcId !== tokens[i - 1].item.srcId) text.append(h('hr'));
+        text.append(cells[i], ' ');
+      });
+      if (!tokens.some((t) => t.kind === 'word')) text.append(note('No se oye voz en lo que queda del vídeo.'));
+      const del = h('button', { class: 'cta', onclick: () => {
+        const old = timeline.duration;
+        const y = $('edSheet').querySelector('.sheet-body').scrollTop;
+        const first = tokens[Math.min(...picked)];
+        const at = first.out;
+        let ok = false;
+        change(() => (ok = cutTokens(edit, tokens, picked)), { main: true });
+        if (!ok) return app.toast('Tiene que quedar algo de vídeo');
+        haptic(12);
+        player.seek(Math.min(at, Math.max(0, timeline.duration - 0.05)));
+        panels.words();
+        $('edSheet').querySelector('.sheet-body').scrollTop = y;
+        app.toast(`Cortados ${num(old - timeline.duration)} s`);
+      } });
+      const clear = h('button', { class: 'ghost', 'aria-label': 'Quitar la selección', html: icon('close'), onclick: () => pick([]) });
+      const hint = note('Toca la primera palabra que quieras borrar y luego la última.');
+      const play = h('button', { class: 'ghost', 'aria-label': 'Escuchar', html: icon('play'), onclick: () => {
+        if (player.playing) return player.pause();
+        if (picked.size) player.seek(Math.max(0, tokens[Math.min(...picked)].out - 1));
+        player.play();
+      } });
+      const undo = h('button', { class: 'ghost', 'aria-label': 'Deshacer', html: icon('undo'), disabled: !history.past.length, onclick: () => {
+        travel(history.undo());
+        panels.words();
+      } });
+      const pick = (list, from = -1) => {
+        picked = new Set(list);
+        anchor = from;
+        cells.forEach((c, i) => c.setAttribute('aria-pressed', String(picked.has(i))));
+        const secs = [...picked].reduce((s, i) => s + (tokens[i].b - tokens[i].a) / (tokens[i].item.speed || 1), 0);
+        del.textContent = `Borrar del vídeo · ${num(secs)} s`;
+        del.hidden = clear.hidden = !picked.size;
+        hint.hidden = !!picked.size;
+      };
+      const tap = (i) => {
+        haptic(5);
+        player.pause();
+        if (anchor >= 0 && !picked.has(i)) {
+          const [a, b] = i < anchor ? [i, anchor] : [anchor, i];
+          return pick(Array.from({ length: b - a + 1 }, (_, k) => a + k), anchor);
+        }
+        if (picked.has(i)) {
+          if (anchor >= 0) return pick([]);
+          picked.delete(i); // de una propuesta se quita solo esa palabra
+          return pick([...picked]);
+        }
+        if (picked.size) return pick([...picked, i]);
+        player.seek(tokens[i].out + 0.01);
+        return pick([i], i);
+      };
+      const quick = [['Repeticiones', findRepeats(tokens)], ['Muletillas', findFillers(tokens)], ['Pausas', findPauses(tokens)]]
+        .filter(([, list]) => list.length)
+        .map(([name, list]) => h('button', { onclick: () => {
+          pick(list);
+          cells[list[0]].scrollIntoView({ block: 'center', behavior: 'smooth' });
+        } }, `${name} · ${name === 'Repeticiones' ? list.filter((x, k) => !k || x !== list[k - 1] + 1).length : list.length}`));
+      pick([]);
+      let now = -1;
+      openSheet('Editar por texto', [
+        quick.length ? h('div', { class: 'chips' }, quick) : null, hint, text,
+        h('div', { class: 'said-bar' }, undo, play, clear, del),
+      ].filter(Boolean), { onTime: (t) => {
+        let i = tokens.length - 1;
+        while (i >= 0 && tokens[i].out > t + 0.01) i--;
+        if (i === now) return;
+        cells[now]?.classList.remove('now');
+        cells[i]?.classList.add('now');
+        now = i;
+        if (player.playing) cells[i]?.scrollIntoView({ block: 'nearest' });
+      } });
     },
 
     silences() {
@@ -1297,17 +1411,25 @@ export function createEditor(app) {
   }
 
   function useTake(t) {
-    addTakeSource(t);
+    const all = app.takes().get(t.seg) || [t];
+    let i = all.indexOf(t);
+    while (i > 0 && all[i].cont) i--;
+    const round = [all[i]];
+    while (all[i + 1]?.cont) round.push(all[++i]);
     const seg = t.seg;
-    const i = edit.main.findIndex((c) => !c.asset && c.seg === seg);
-    const o = edit.main[i];
-    const [a, b] = edit.autoTrim ? autoRange(t.analysis) : [0, t.analysis.duration];
-    const c = newClip(sources.get(t.id), { in: a, out: b, look: o.look, lookK: o.lookK, adj: { ...o.adj }, volume: o.volume, flip: o.flip, fit: o.fit, tr: o.tr, x: o.x, y: o.y, s: o.s, r: o.r });
-    (project().clips[seg] ??= {}).take = t.id;
-    sel = { type: 'clip', id: c.id };
+    const at = edit.main.findIndex((c) => !c.asset && c.seg === seg);
+    const o = edit.main[at];
+    const clips = round.filter((x) => x.analysis).map((x, k) => {
+      addTakeSource(x);
+      const [a, b] = edit.autoTrim ? autoRange(x.analysis) : [0, x.analysis.duration];
+      return newClip(sources.get(x.id), { in: a, out: b, look: o.look, lookK: o.lookK, adj: { ...o.adj }, volume: o.volume, flip: o.flip, fit: o.fit, tr: k ? null : o.tr, x: o.x, y: o.y, s: o.s, r: o.r });
+    });
+    if (!clips.length) return;
+    (project().clips[seg] ??= {}).take = round[0].id;
+    sel = { type: 'clip', id: (clips.find((c) => c.srcId === t.id) || clips[0]).id };
     change(() => {
-      edit.main[i] = c;
-      edit.main = edit.main.filter((x) => x === c || x.asset || x.seg !== seg);
+      edit.main.splice(at, 0, ...clips);
+      edit.main = edit.main.filter((x) => clips.includes(x) || x.asset || x.seg !== seg);
     }, { main: true });
     tracks.sel = sel;
   }
@@ -1373,8 +1495,23 @@ export function createEditor(app) {
     app.download(new Blob([text], { type: 'application/x-subrip' }), `${app.fileBase()}.srt`);
   }
 
-  async function aiCaptions(list) {
-    if (!list.length) return needClips();
+  /** Guarda lo que se ha oído junto al archivo: así no hay que volver a escucharlo. */
+  async function keepSaid(src, said) {
+    src.said = said;
+    if (src.take) {
+      src.take.said = said;
+      if (!src.take.deleted) await putTake(src.take);
+    } else {
+      const a = await getAsset(src.id);
+      if (a) await putAsset({ ...a, said });
+    }
+  }
+
+  /**
+   * Transcribe cada vídeo en el dispositivo y deja las palabras en `src.said`.
+   * @returns {Promise<number|null>} palabras oídas; null si se canceló o falló
+   */
+  async function listen(list) {
     closeSheet();
     player.pause();
     let cancel = null;
@@ -1394,37 +1531,51 @@ export function createEditor(app) {
         const tag = list.length > 1 ? ` (${i + 1}/${list.length})` : '';
         busy(`Escuchando el vídeo…${tag}`);
         const audio = await mod.extractAudio(src.blob);
-        if (stopped) return;
-        if (!audio?.length) continue;
-        let words = await mod.transcribe(audio, {
+        if (stopped) return null;
+        let words = !audio?.length ? [] : await mod.transcribe(audio, {
           language: captionLang(),
           quality: limited() ? 'fast' : prefs('quality', 'fast'),
           onEvent: (e) => {
             if (stopped) return;
             if (e.type === 'download') busy(`Descargando la IA de voz… ${Math.round((e.loaded / e.total) * 100)}% (solo la primera vez)`);
-            else if (e.type === 'progress') busy(`Escribiendo los subtítulos… ${Math.round((e.done / e.total) * 100)}%${tag}`);
+            else if (e.type === 'progress') busy(`Escribiendo lo que se oye… ${Math.round((e.done / e.total) * 100)}%${tag}`);
           },
         });
-        if (stopped) return;
+        if (stopped) return null;
         if (src.text && words.length) {
           // Con guion: los tiempos de la voz y la escritura exacta del guion.
           const { alignToScript } = await import('../subti/js/record.js');
           words = alignToScript(words, src.text);
         }
-        edit.words[src.id] = words.map((w) => ({ text: w.w, start: w.s, end: w.e }));
-        found += words.length;
+        const said = words.map((w) => ({ text: w.w, start: w.s, end: w.e }));
+        await keepSaid(src, said).catch((err) => console.warn('Transcripción sin guardar', err));
+        // Los subtítulos del guion solo se estimaban: ahora se sabe cuándo se dice cada palabra.
+        if (src.text && said.length && !edit.words[src.id]) edit.words[src.id] = structuredClone(said);
+        found += said.length;
       }
-      change(() => (edit.captions = { ...edit.captions, on: true }));
-      app.toast(found ? 'Subtítulos listos' : 'No he oído voz en el vídeo');
-      return found > 0;
+      refresh();
+      return found;
     } catch (err) {
-      if (stopped) return;
+      if (stopped) return null;
       console.error(err);
-      app.toast('No se pudieron crear. La primera vez hace falta internet para descargar la IA.');
+      app.toast('No se pudo escuchar. La primera vez hace falta internet para descargar la IA.');
+      return null;
     } finally {
       if (!stopped) busy(null);
       $('edBusyCancel').hidden = true;
     }
+  }
+
+  async function aiCaptions(list) {
+    if (!list.length) return needClips();
+    const found = await listen(list);
+    if (found == null) return false;
+    change(() => {
+      for (const s of list) if (s.said?.length) edit.words[s.id] = structuredClone(s.said);
+      edit.captions = { ...edit.captions, on: true };
+    });
+    app.toast(found ? 'Subtítulos listos' : 'No he oído voz en el vídeo');
+    return found > 0;
   }
 
   // ================================================================ selección sobre la vista previa

@@ -4,6 +4,7 @@ import {
 } from './storage.js';
 import { openJournal, recoverRecordings, askPersistence, freeSpace, remapIds } from './safety.js';
 import { safetyPanel, rescueDialog } from './safety-ui.js';
+import { lastRound } from './model.js';
 import { startCapture, canDirect } from './capture.js';
 import { moveFromSubti, convertSubti, saveConverted } from './from-subti.js';
 import { openPro, proLabel, pendingKey, refreshLicense, paymentsReady } from './pro.js';
@@ -61,6 +62,8 @@ const state = {
   spans: [],
   matcher: null,
   readPos: 0,
+  session: new Set(), // tomas grabadas desde que se abrió la app
+  armed: null, // clip señalado para borrar
   following: false,
   activeVoice: 'off',
   voiceSpeaking: false,
@@ -1054,15 +1057,56 @@ function onTextEnd() {
   }
 }
 
+/** Palabra por la que sigue un fragmento grabado a trozos; 0 si está entero o sin empezar. */
+function pendingFrom(seg) {
+  const last = (state.takes.get(seg) || []).at(-1);
+  return last && last.done === false ? last.to : 0;
+}
+
+/** Deja el texto donde se quedó el último trozo. */
+function resumePart() {
+  const from = Math.min(pendingFrom(state.current), state.spans.length - 1);
+  if (from <= 0) return;
+  state.matcher.reset(from);
+  setReadPos(from);
+  scroller.scrollTop = Math.max(0, scrollTargetFor(from));
+}
+
+/** Barra de arriba: una raya por fragmento del guion, partida en sus trozos. */
+function renderRecBar() {
+  $('recBar').replaceChildren(...state.segments.map((_, i) => {
+    const el = document.createElement('div');
+    el.className = i === state.current ? 'cur' : '';
+    for (const t of lastRound(state.takes.get(i) || [])) {
+      const p = document.createElement('i');
+      p.style.flexGrow = Math.max(0.5, t.duration || 1);
+      if (t.id === state.armed) p.className = 'armed';
+      el.append(p);
+    }
+    if (pendingFrom(i)) el.append(Object.assign(document.createElement('i'), { className: 'rest' }));
+    return el;
+  }));
+}
+
 function loadSegment(i) {
   stopFollowing();
   state.current = Math.max(0, Math.min(i, state.segments.length - 1));
   renderPrompterText(state.segments[state.current] ?? '');
-  const n = (state.takes.get(state.current) || []).length;
+  resumePart();
+  disarmDelete();
+  const list = state.takes.get(state.current) || [];
+  const pieces = lastRound(list).length;
+  const n = list.filter((t, k) => !k || !t.cont).length;
   $('segLabel').textContent =
-    `Clip ${state.current + 1} / ${state.segments.length}` + (n ? ` · ✓ ${n} toma${n > 1 ? 's' : ''}` : '');
+    `Clip ${state.current + 1} / ${state.segments.length}` + (pieces > 1 || pendingFrom(state.current) ? ` · ${pieces} trozo${pieces > 1 ? 's' : ''}` : n ? ` · ✓ ${n} toma${n > 1 ? 's' : ''}` : '');
+  renderRecBar();
   $('prevSeg').disabled = state.current === 0;
   $('nextSeg').disabled = state.current >= state.segments.length - 1;
+}
+
+function paintRehearse() {
+  const on = state.following && !state.recording;
+  $('rehearse').innerHTML = on ? ICON('pause', 'Parar') : ICON('play', 'Ensayar');
 }
 
 /** Posición de scroll que deja la palabra `i` sobre la línea de lectura. */
@@ -1074,7 +1118,7 @@ function scrollTargetFor(i) {
 
 function setScrolling(on) {
   state.scrolling = on;
-  $('rehearse').textContent = state.following && !state.recording ? '⏸' : '▶';
+  paintRehearse();
   $('pausedBadge').hidden = on || !state.following;
   if (on) {
     lastFrame = performance.now();
@@ -1294,7 +1338,7 @@ function stopFollowing() {
   setScrolling(false);
   $('voiceBadge').hidden = true;
   $('pausedBadge').hidden = true;
-  $('rehearse').innerHTML = ICON('play');
+  paintRehearse();
 }
 
 function restartVoiceIfActive() {
@@ -1334,7 +1378,6 @@ $('rehearse').addEventListener('click', () => {
   level.prime();
   if (state.readPos >= state.spans.length) renderPrompterText(state.segments[state.current] ?? '');
   startFollowing();
-  $('rehearse').innerHTML = ICON('pause');
 });
 
 $('prevSeg').addEventListener('click', () => {
@@ -1372,7 +1415,22 @@ async function warnLowSpace() {
   if (free != null && free < 300e6) toast('Queda poco espacio en el dispositivo: haz tomas cortas o borra proyectos');
 }
 
-async function startRecording() {
+/**
+ * @param {{hold:boolean, released:boolean}} press el dedo sobre el botón: si lo mantiene, se graba hasta que lo suelte
+ */
+async function startRecording(press = {}) {
+  if (state.starting || state.recording) return;
+  state.starting = true;
+  try {
+    await beginTake(press);
+  } finally {
+    state.starting = false;
+  }
+}
+
+async function beginTake(press) {
+  const letGo = () => press.hold && press.released;
+  await state.saving; // el trozo anterior, entero, antes de seguir
   if (cameraOpening) await cameraOpening.catch(() => {});
   if (!camera.stream) await startCamera();
   if (!camera.stream) return;
@@ -1384,17 +1442,24 @@ async function startRecording() {
   $('settings').hidden = true;
   stopMeter();
   stopFollowing();
+  disarmDelete();
+  if (letGo()) return;
   renderPrompterText(state.segments[state.current] ?? '');
+  resumePart();
   $('recBtn').classList.add('recording');
 
-  if (!(await runCountdown(state.settings.countdown))) {
+  // Con el dedo puesto se graba ya, sin cuenta atrás.
+  if (!press.hold && !(await runCountdown(state.settings.countdown))) {
     $('recBtn').classList.remove('recording');
     return;
   }
 
   const br = bitrates();
   const seg = state.current;
-  const text = state.segments[seg];
+  const full = state.segments[seg];
+  const from = pendingFrom(seg);
+  const text = from ? full.slice(state.words[from]?.start ?? 0) : full;
+  const info = { press, from, cont: from > 0 };
   const direct = directNow();
   const size = direct ? camera.nativeSize() : br;
   let rec;
@@ -1403,7 +1468,7 @@ async function startRecording() {
       camera, direct, engine: state.settings.engine, mime, fps: state.settings.fps, width: br.width, height: br.height, bitrate: br.video, audioBitrate: br.audio,
       // Cada segundo grabado se guarda ya en el dispositivo: si la app se cierra, la toma se recupera al volver.
       journal: (type) => openJournal({
-        app: 'teleclip', type, projectId: state.project.id, projectName: state.project.name, seg, text, width: size.width, height: size.height,
+        app: 'teleclip', type, projectId: state.project.id, projectName: state.project.name, seg, text, cont: info.cont, width: size.width, height: size.height,
       }, () => toast('Casi sin espacio: para y guarda esta toma cuanto antes')),
     });
   } catch (err) {
@@ -1417,10 +1482,9 @@ async function startRecording() {
   rec.done.then(async ({ blob, type, journal }) => {
     // Se ha parado sola (la cámara se cortó, entró una llamada…): se guarda lo que haya.
     if (state.recorder === rec) stopRecording();
-    const duration = (performance.now() - state.recStart) / 1000;
     const take = {
-      id: uid(), projectId: state.project.id, seg, blob, mime: type, duration,
-      createdAt: Date.now(), width: size.width, height: size.height, text,
+      id: uid(), projectId: state.project.id, seg, blob, mime: type, duration: info.duration,
+      createdAt: Date.now(), width: size.width, height: size.height, text, ...partOf(info, full),
     };
     if (!blob.size) {
       await journal.done();
@@ -1435,11 +1499,12 @@ async function startRecording() {
       if (!state.takes.has(seg)) state.takes.set(seg, []);
       state.takes.get(seg).push(take);
       // La toma nueva pasa a ser la elegida para ese fragmento.
-      state.project.clips[seg] = { ...(state.project.clips[seg] || {}), take: take.id };
+      state.project.clips[seg] = { ...(state.project.clips[seg] || {}), take: lastRound(state.takes.get(seg))[0].id };
+      state.session.add(take.id);
       saveProject();
       updateBadge();
       editor.analyzeInBackground(take);
-      afterClipSaved(seg);
+      afterClipSaved(seg, take);
     } catch (err) {
       console.error(err);
       journal.keep();
@@ -1450,30 +1515,65 @@ async function startRecording() {
     }
   });
   state.recorder = rec;
+  state.recInfo = info;
   state.recording = true;
   state.recStart = performance.now();
   $('recTimer').hidden = false;
+  $('segLabel').hidden = true;
   $('recTimer').textContent = '00:00';
   timerInterval = setInterval(() => {
     $('recTimer').textContent = fmtTime((performance.now() - state.recStart) / 1000);
   }, 250);
   startFollowing();
+  state.matcher.reset(from);
+  paintDelete();
+  if (press.hold) navigator.vibrate?.(15);
   warnLowSpace();
+  if (letGo()) stopRecording();
+}
+
+/** Hasta dónde se ha leído. Solo al grabar con el dedo puesto puede quedar un fragmento a medias. */
+function partOf({ press, from, cont, duration, readPos, heard }, full) {
+  const total = tokenize(full).length;
+  const base = cont ? { cont: true, from } : {};
+  if (!press.hold || total < 2) return base;
+  const left = total - from;
+  let to = readPos;
+  let done;
+  if (heard && readPos > from) done = to >= total - 1;
+  else {
+    // Sin reconocimiento de voz el texto avanza a su ritmo: se calcula por lo que ha durado el trozo.
+    done = duration >= left * 0.3;
+    to = Math.min(readPos > from ? readPos : total, from + Math.max(1, Math.round(duration * 2.8)));
+  }
+  if (done) return base;
+  to = Math.min(total - 1, Math.max(from + 1, to));
+  const words = tokenize(full);
+  return { ...base, done: false, to, text: full.slice(words[from].start, words[to - 1].end) };
 }
 
 function stopRecording() {
+  const info = state.recInfo;
+  if (info) Object.assign(info, { duration: (performance.now() - state.recStart) / 1000, readPos: state.readPos, heard: state.activeVoice === 'speech' });
   clearTimeout(endTimer);
   clearInterval(timerInterval);
   stopFollowing();
   state.recording = false;
   $('recBtn').classList.remove('recording');
   $('recTimer').hidden = true;
+  $('segLabel').hidden = false;
   const rec = state.recorder;
   state.recorder = null;
   rec?.stop();
+  paintDelete();
 }
 
-function afterClipSaved(seg) {
+function afterClipSaved(seg, take) {
+  if (take.done === false) {
+    loadSegment(seg);
+    once('teleclip.hint.hold', 'Mantén pulsado otra vez para seguir donde lo dejaste, o pasa al siguiente si ya has terminado');
+    return;
+  }
   const isLast = seg >= state.segments.length - 1;
   if (isLast) {
     const missing = state.segments.findIndex((_, i) => !hasTake(i));
@@ -1486,17 +1586,137 @@ function afterClipSaved(seg) {
   else loadSegment(seg);
 }
 
-$('recBtn').addEventListener('click', () => {
-  if (state.countingDown) {
-    state.countingDown = false;
+// Botón de grabar: un toque graba seguido hasta el siguiente toque; manteniéndolo pulsado se graba mientras dure.
+const HOLD_MS = 300;
+let press = null;
+{
+  const btn = $('recBtn');
+  const begin = () => {
+    if (press.begun) return;
+    press.begun = true;
+    startRecording(press);
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button || press) return;
+    e.preventDefault();
+    if (state.countingDown) return void (state.countingDown = false);
+    if (state.recording) return stopRecording();
+    if (state.starting) return;
+    level.prime(); // el audio debe activarse dentro del toque (iOS)
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {
+      /* el dedo ya no está */
+    }
+    const p = { id: e.pointerId, hold: false, released: false, begun: false };
+    press = p;
+    p.timer = setTimeout(() => {
+      p.hold = true;
+      btn.classList.add('holding');
+      begin();
+    }, HOLD_MS);
+    if (!state.settings.countdown) begin(); // sin cuenta atrás no se pierde ni el primer instante
+  });
+  const up = (e) => {
+    if (!press || e.pointerId !== press.id) return;
+    clearTimeout(press.timer);
+    btn.classList.remove('holding');
+    press.released = true;
+    level.prime();
+    if (press.hold) {
+      if (state.recording) stopRecording();
+    } else begin();
+    press = null;
+  };
+  btn.addEventListener('pointerup', up);
+  btn.addEventListener('pointercancel', up);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  // Teclado y lectores de pantalla (un clic sin dedo ni ratón)
+  btn.addEventListener('click', (e) => {
+    if (e.detail || e.pointerType) return;
+    if (state.countingDown) state.countingDown = false;
+    else if (state.recording) stopRecording();
+    else {
+      level.prime();
+      startRecording();
+    }
+  });
+}
+
+function once(key, text) {
+  try {
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, '1');
+  } catch {
+    /* sin almacenamiento */
+  }
+  toast(text);
+}
+
+// ---------------------------------------------------------------- borrar el último clip
+
+let armTimer = 0;
+const lastTake = () => [...state.takes.values()].flat().reduce((a, t) => (!a || t.createdAt >= a.createdAt ? t : a), null);
+
+function paintDelete() {
+  const on = !!state.armed;
+  $('delClip').innerHTML = ICON('del');
+  $('delClip').classList.toggle('armed', on);
+  $('delClip').setAttribute('aria-label', on ? 'Confirmar: borrar el último clip' : 'Borrar el último clip');
+  $('delLabel').textContent = on ? '¿Seguro?' : 'Borrar';
+  $('delCol').style.visibility = state.recording || lastTake() ? '' : 'hidden';
+}
+
+function disarmDelete() {
+  clearTimeout(armTimer);
+  const was = state.armed;
+  state.armed = null;
+  paintDelete();
+  if (was) renderRecBar();
+}
+
+/** Primer toque: señala el último clip (y para, si se estaba grabando). Segundo toque: lo borra y vuelve a esa parte. */
+$('delClip').addEventListener('click', async () => {
+  if (state.countingDown) return void (state.countingDown = false);
+  if (state.starting) return;
+  if (state.recording) stopRecording();
+  await state.saving;
+  const take = lastTake();
+  if (!take) return;
+  if (state.armed !== take.id) {
+    disarmDelete();
+    state.armed = take.id;
+    paintDelete();
+    renderRecBar();
+    navigator.vibrate?.(10);
+    armTimer = setTimeout(disarmDelete, 4000);
     return;
   }
-  if (state.recording) stopRecording();
-  else {
-    level.prime(); // el audio debe activarse dentro del toque (iOS)
-    startRecording();
-  }
+  clearTimeout(armTimer);
+  state.armed = null;
+  // Lo grabado en otro momento puede estar ya montado: se pregunta aparte.
+  if (!state.session.has(take.id) && !confirm(`Este clip (parte ${take.seg + 1}) es de otra sesión. ¿Borrarlo también del montaje?`)) return disarmDelete();
+  await dropTakeForGood(take);
+  navigator.vibrate?.([10, 40, 10]);
+  loadSegment(take.seg);
+  toast(take.cont ? 'Trozo borrado. Graba otra vez desde ahí' : 'Clip borrado. Graba esta parte otra vez');
 });
+
+async function dropTakeForGood(take) {
+  take.deleted = true;
+  await removeTake(take);
+  const round = lastRound(state.takes.get(take.seg) || []);
+  const cfg = state.project.clips[take.seg];
+  if (cfg) cfg.take = round[0]?.id ?? null;
+  // Si había una toma anterior de esta parte, vuelve al montaje en lugar de la borrada.
+  const e = state.project.edit;
+  if (e?.known && round.length) {
+    const ids = new Set(round.map((t) => t.id));
+    const inUse = e.main?.some((c) => ids.has(c.srcId));
+    if (!inUse) e.known = e.known.filter((id) => !ids.has(id));
+  }
+  saveProject();
+}
 
 async function openRecorder(i) {
   if (!state.segments.length) return;
@@ -1507,7 +1727,7 @@ async function openRecorder(i) {
   try {
     if (!localStorage.getItem('teleclip.hint.box')) {
       localStorage.setItem('teleclip.hint.box', '1');
-      toast('Arrastra la barrita de arriba del texto para moverlo, y la esquina para cambiar su tamaño');
+      toast('Toca el botón rojo para grabar seguido, o mantenlo pulsado para grabar solo mientras lo aprietas');
     }
   } catch {
     /* sin almacenamiento */
@@ -1679,9 +1899,9 @@ async function recoverTakes() {
     }
     await putTake({
       id: rec.id, projectId: p.id, seg: rec.seg, blob, mime: rec.type, duration,
-      createdAt: rec.startedAt, width: rec.width, height: rec.height, text: rec.text,
+      createdAt: rec.startedAt, width: rec.width, height: rec.height, text: rec.text, ...(rec.cont ? { cont: true } : {}),
     });
-    p.clips = { ...p.clips, [rec.seg]: { ...p.clips?.[rec.seg], take: rec.id } };
+    if (!rec.cont) p.clips = { ...p.clips, [rec.seg]: { ...p.clips?.[rec.seg], take: rec.id } };
     await putProject(p);
   });
   for (const { rec, duration } of res.saved) {

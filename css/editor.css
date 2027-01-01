@@ -164,3 +164,16 @@
 .cap-styles button { display: grid; gap: 4px; padding: 4px 4px 7px; border-radius: 12px; background: var(--surface-2); font-size: .8rem; box-shadow: none; }
 .cap-styles canvas { width: 100%; border-radius: 9px; background: #34343c; display: block; }
 .cap-styles .active { background: #fff; color: #000; }
+
+/* Editar por texto: cada palabra es un botón dentro de un párrafo */
+.said { font-size: 1.08rem; line-height: 1.95; }
+.said button { display: inline; min-height: 0; height: auto; padding: 4px 3px; border-radius: 7px; background: none; box-shadow: none; color: inherit; font: inherit; font-weight: 500; transition: none; }
+.said button.pause { padding: 3px 8px; margin: 0 2px; font-size: .74rem; font-weight: 700; color: var(--muted); background: var(--surface-2); vertical-align: 1px; white-space: nowrap; }
+.said button.now { background: var(--surface-3); }
+.said button[aria-pressed="true"] { background: #E0182C; color: #fff; text-decoration: line-through; text-decoration-thickness: 2px; }
+.said hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.said-bar { position: sticky; bottom: 0; display: flex; gap: 8px; margin: 0 -16px calc(-18px - var(--safe-bottom)); padding: 10px 16px calc(12px + var(--safe-bottom)); background: #17171A; border-top: 1px solid var(--line); }
+.said-bar .cta { flex: 1; min-width: 0; padding: 0 10px; font-size: .95rem; white-space: nowrap; }
+.said-bar .ghost { flex: none; width: 50px; height: 50px; padding: 0; }
+.said-bar .ghost svg { width: 22px; height: 22px; }
+.said-bar [hidden] { display: none; }
